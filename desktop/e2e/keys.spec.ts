@@ -126,11 +126,12 @@ test('compacting shows while it runs; the summary folds away; idle compaction is
   await expect(summary.locator('.md')).toBeHidden();  // folded
   // the machine's setting, and a session can be kept out from its right-click menu
   await page.getByRole('navigation', { name: 'Sessions' }).getByRole('button', { name: /Compact me/ }).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: "Don't compact when idle" }).click();
+  await page.getByRole('menuitem', { name: "Don't auto-compact this session" }).click();
   await page.getByRole('navigation', { name: 'Sessions' }).getByRole('button', { name: /Compact me/ }).click({ button: 'right' });
-  await expect(page.getByRole('menuitem', { name: 'Compact when idle' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Auto-compact this session' })).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('dialog', { name: 'Settings' }).getByRole('tab', { name: 'Sessions' }).click();
   await expect(page.getByRole('combobox', { name: 'Compact idle sessions' })).toHaveValue('150000');  // on by default
+  await expect(page.getByRole('combobox', { name: 'Compact sessions at' })).toHaveValue('300000');
 });

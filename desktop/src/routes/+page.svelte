@@ -1671,7 +1671,7 @@
   }
   async function setCompactSkip(m: Machine, e: Entry, on: boolean) {
     ctx = null;
-    try { dset[m.url] = await api.setSettings(m, { compact_skip: { [e.id]: on } } as any); say(on ? `${e.name} won't be compacted when idle` : `${e.name} is compacted when idle`); }
+    try { dset[m.url] = await api.setSettings(m, { compact_skip: { [e.id]: on } } as any); say(on ? `${e.name} won't be auto-compacted (from its next start)` : `${e.name} is auto-compacted again`); }
     catch (err) { say(`Couldn't change it: ${(err as Error).message}`); }
   }
   async function togglePin(m: Machine, e: Entry) {  // right-click → Pin / Unpin: pinned sessions sit at the top of their project
@@ -1731,9 +1731,9 @@
       {#if phone && selected?.entry.id === me.id}<button role="menuitem" onclick={() => { ctx = null; sessOpts = true; }}>Session settings…</button>{/if}
       <button role="menuitem" onclick={() => startRename('e:' + me.id, me.name)}>Rename</button>
       <button role="menuitem" onclick={() => togglePin(mm.machine, me)}>{me.pinned ? 'Unpin' : 'Pin'}</button>
-      {#if (dset[mm.machine.url]?.compact_idle_tokens ?? 0) > 0}
+      {#if (dset[mm.machine.url]?.compact_idle_tokens ?? 0) > 0 || (dset[mm.machine.url]?.compact_window ?? 0) > 0}
         {@const skipped = (dset[mm.machine.url]?.compact_skip ?? []).includes(me.id)}
-        <button role="menuitem" title="Big sessions idle for 50 minutes are compacted before Claude's cache expires (Settings → Sessions)" onclick={() => setCompactSkip(mm.machine, me, !skipped)}>{skipped ? 'Compact when idle' : "Don't compact when idle"}</button>
+        <button role="menuitem" title="Auto-compaction: at the machine's size, and when idle for 50 minutes (Settings → Sessions). Applies from the session's next start" onclick={() => setCompactSkip(mm.machine, me, !skipped)}>{skipped ? 'Auto-compact this session' : "Don't auto-compact this session"}</button>
       {/if}
       <button role="menuitem" disabled={!LIVE_STATES.includes(me.state)} title="Ends the Claude process; it stays in the tree and resumes on your next message, which re-reads its whole history (costly for a long session). To stop what it's doing, use Stop"
         onclick={() => closeSession(mm.machine, me)}>Close session</button>
@@ -2433,8 +2433,14 @@
             {:else}
               {@render defaultsRow(m, 'New sessions on ' + m.name, ns, {}, (k, v) => setDefault(m, k, v))}
             {/if}
-            <h3 class="sub">Compact idle sessions</h3>
-            <label>Compact sessions on {m.name} that sit idle for 50 minutes
+            <h3 class="sub">Compaction</h3>
+            <label>Compact a session on {m.name} once it reaches
+              {#if dset[m.url] === null}<span class="muted small">Needs a newer Switchboard on {m.name}.</span>
+              {:else}<select aria-label="Compact sessions at" value={dset[m.url]?.compact_window ?? 300000} disabled={!dset[m.url]}
+                onchange={async (ev) => { try { dset[m.url] = await api.setSettings(m, { compact_window: +(ev.currentTarget as HTMLSelectElement).value }); } catch (e) { say(`Couldn't change ${m.name}: ${(e as Error).message}`); } }}>
+                <option value={200000}>200k tokens</option><option value={300000}>300k tokens</option><option value={500000}>500k tokens</option><option value={0}>Claude's own (about 967k)</option></select>{/if}</label>
+            {@render hint('The biggest saving on your plan\'s usage.', 'Every message re-reads the whole conversation, so a session that grows to nearly 1M tokens costs several times more per message than one kept near 300k. Claude Code compacts by itself at this size (Claude\'s own limit is about 967k). Sessions pick a change up when they next start. Right-click a session to keep it out.')}
+            <label>Also compact sessions that sit idle for 50 minutes
               {#if dset[m.url] === null}<span class="muted small">Needs a newer Switchboard on {m.name}.</span>
               {:else}<select aria-label="Compact idle sessions" value={dset[m.url]?.compact_idle_tokens ?? 150000} disabled={!dset[m.url]}
                 onchange={async (ev) => { try { dset[m.url] = await api.setSettings(m, { compact_idle_tokens: +(ev.currentTarget as HTMLSelectElement).value }); } catch (e) { say(`Couldn't change ${m.name}: ${(e as Error).message}`); } }}>

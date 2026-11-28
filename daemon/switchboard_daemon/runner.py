@@ -21,6 +21,7 @@ AGENT_IDEAS = 3  # watch ideas one session may send the user per day
 BANG_TIMEOUT = 120  # seconds a `!command` may run
 BANG_MAX = 30000  # characters of its output kept (each of stdout, stderr)
 COMPACT_IDLE, COMPACT_SKIP = "compact_idle", "compact_skip"  # settings: {min_tokens} (0 = off), [entry ids that never are]
+COMPACT_WINDOW, WINDOW_DEFAULT = "compact_window", 300_000  # setting: compact a session once its context reaches this (0 = Claude's own, ~967k)
 COMPACT_DEFAULT = 150_000  # compact idle sessions over this many tokens of context
 COMPACT_AFTER, COMPACT_BEFORE = 50 * 60, 58 * 60  # idle long enough, but before the 1-hour prompt cache expires
 AGENT_INBOX = 6  # inbox notes one session may leave per hour
@@ -381,7 +382,7 @@ class Runner:
             permission_mode=entry.get("mode") or "default", can_use_tool=can_use_tool,
             # claude.ai Artifacts: off by default for SDK sessions; CLAUDE_CODE_ARTIFACT turns them on (not in the docs: found in
             # anthropics/claude-code#93796, checked on 2.1.328). No browser on the session's machine: the card in the chat links it.
-            env={"CLAUDE_CODE_ARTIFACT": "1", "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0", **acct},
+            env={"CLAUDE_CODE_ARTIFACT": "1", "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0", **self._window_env(entry), **acct},
             **({"effort": entry["effort"]} if entry.get("effort") else {}),
             # SWITCHBOARD_MODEL overrides everything (tests run on Haiku); else the entry's choice; else Claude Code's default
             **({"model": m} if (m := os.environ.get("SWITCHBOARD_MODEL") or entry.get("model")) else {}),
@@ -401,6 +402,13 @@ class Runner:
         lv.qwatch = asyncio.get_running_loop().create_task(self._watch_queue(lv, entry["session_id"]))
         await self._title(lv, entry)  # Claude Code's own name for it (ListAgents, SendMessage) = its Switchboard name
         return lv
+
+    def _window_env(self, entry):
+        """Where Claude Code compacts the conversation by itself: the machine's setting (a smaller window means every message
+        re-reads less), unless this session is kept out of auto-compaction. Read when the session starts."""
+        n = int(self.store.setting(COMPACT_WINDOW, str(WINDOW_DEFAULT)) or 0)
+        skip = set(json.loads(self.store.setting(COMPACT_SKIP, "[]") or "[]"))
+        return {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": str(n)} if n and entry["id"] not in skip else {}
 
     def _who(self, entry):
         return (f'In Switchboard (the app the user runs you in) this session is called "{entry["name"]}", on the machine '
