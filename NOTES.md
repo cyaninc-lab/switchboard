@@ -1,11 +1,5 @@
-- Split view has its own tabs: open several sessions in it and drag tabs between the main strip and the split.
-- One Send button that turns into Stop while Claude is busy (on the desktop too, styled like the phone).
-- A spinner by the message box while Claude works.
-- Pick-one questions show round marks and pick-any questions square tick boxes; you can send a pick-any with nothing ticked.
-- Command output folds to six lines as they look on screen, with "Show all" inside the window.
-- A wider Settings window.
-- A tidier top bar: Pin and Remove are in the session's right-click menu.
-- Sessions can leave you a note in the inbox (your phone is notified).
-- Watches can run once at a set time, end on a date or after a number of runs, and agents can edit them in place.
-- Paste a resume code (or `claude --resume <id>`) into + Add to find a session.
-- Fixed: a queued message taken back with ✕ no longer shows up in the chat.
+- Uses less of your plan: sessions now compact themselves at 300k tokens instead of Claude's ~967k, so every message re-reads far less. Change it in Settings → Sessions → Compaction.
+- Big sessions left idle for 50 minutes are compacted before Claude's cache expires, so coming back later is cheap.
+- You can see compaction now: "Compacting the conversation…" shows while it runs, and the summary folds away.
+- Right-click a session → "Don't auto-compact this session" to keep its full history.
+- `!commands`, as in Claude Code: start a message with ! to run it in the session's folder; Claude sees the output with your next message.
