@@ -101,3 +101,36 @@ test('!command runs on the machine and shows as a Bash window, without a turn', 
   await expect(log).not.toContainText('Done:');  // no turn
   await expect(box).toHaveValue('');
 });
+
+test('compacting shows while it runs; the summary folds away; idle compaction is a setting', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: '+ Connect a machine' }).click();
+  await page.getByLabel('Daemon address').fill(`http://127.0.0.1:${DAEMON_PORT}`);
+  await page.getByLabel('One-time code').fill(execFileSync(daemon, ['--data', DATA, 'pair']).toString().trim());
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.getByRole('button', { name: '+ Add' }).click();
+  const dialog = page.getByRole('form', { name: 'Add to Switchboard' });
+  await dialog.getByRole('tab', { name: 'New session' }).click();
+  await dialog.getByLabel(/Folder on/).fill('/tmp');
+  await dialog.getByLabel('Name in the tree').fill('Compact me');
+  await dialog.getByRole('button', { name: 'Create session' }).click();
+  await expect(page.getByRole('tablist', { name: 'Open sessions' }).getByRole('tab', { name: 'Compact me' })).toHaveAttribute('aria-selected', 'true');
+  const box = page.getByLabel('Message this session'), log = page.getByRole('log', { name: 'Session history' });
+  await box.fill('/compact'); await box.press('Enter');
+  await expect(page.getByRole('status', { name: 'Compacting' })).toContainText('Compacting the conversation');
+  await page.screenshot({ path: 'e2e/.results/compacting.png' });
+  await expect(page.getByRole('status', { name: 'Compacting' })).toHaveCount(0);
+  await expect(log).toContainText('Conversation compacted: 412k → 18k tokens');
+  const summary = log.locator('details.summary');
+  await expect(summary).toContainText('Earlier conversation, compacted into a summary');
+  await expect(summary.locator('.md')).toBeHidden();  // folded
+  // the machine's setting, and a session can be kept out from its right-click menu
+  await page.getByRole('navigation', { name: 'Sessions' }).getByRole('button', { name: /Compact me/ }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: "Don't compact when idle" }).click();
+  await page.getByRole('navigation', { name: 'Sessions' }).getByRole('button', { name: /Compact me/ }).click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Compact when idle' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('dialog', { name: 'Settings' }).getByRole('tab', { name: 'Sessions' }).click();
+  await expect(page.getByRole('combobox', { name: 'Compact idle sessions' })).toHaveValue('150000');  // on by default
+});

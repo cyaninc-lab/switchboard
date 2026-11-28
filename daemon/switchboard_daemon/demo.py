@@ -394,6 +394,14 @@ class ClaudeSDKClient:
             yield UserMessage([ToolResultBlock("r1", [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": _PNG}}], False)])
         if "show a link" in text.lower():  # a markdown link in the reply
             yield AssistantMessage([TextBlock("See [the docs](https://example.com/docs) for details.")])
+        if text.strip() == "/compact":  # as Claude Code reports it: compacting, done, the boundary, the summary
+            yield SystemMessage("status", {"status": "compacting"})
+            await asyncio.sleep(1.5)
+            yield SystemMessage("status", {"status": None, "compact_result": "success"})
+            yield SystemMessage("compact_boundary", {"compact_metadata": {"trigger": "manual", "pre_tokens": 412000, "post_tokens": 18000}})
+            yield UserMessage("This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\n1. Primary request: fix the feed handler.")
+            yield ResultMessage()
+            return
         if "ask me" in text.lower():  # a clarifying question (AskUserQuestion); "ask me several": pick any
             multi = "several" in text.lower()
             q = {"question": "Which checks should run?", "header": "Checks", "multiSelect": True,

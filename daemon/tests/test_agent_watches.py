@@ -150,3 +150,40 @@ def test_sessions_leave_inbox_notes(tmp_path, monkeypatch):
     for _ in range(AGENT_INBOX - 1):
         assert not run(title="t", body="b").get("is_error")
     assert run(title="one too many", body="b").get("is_error")
+
+
+def test_idle_sessions_are_compacted_before_the_cache_expires(tmp_path, monkeypatch):
+    """Big, idle (50-58 min), not busy, not opted out: /compact, once, as a quiet turn. Not before or after that window."""
+    import json, time
+    from types import SimpleNamespace
+    from switchboard_daemon import runner as rm
+    store = Store(str(tmp_path / "s.db"))
+    e = store.add_entry("sess-1", "emochi", "home", None, None, cwd="/tmp")
+    async def broadcast(ev): pass
+    runner = Runner(store, sdk, broadcast)
+    sent = []
+    async def send(entry, text, images=None, origin=None): sent.append((entry["id"], text, runner.live[entry["id"]].auto_turn))
+    monkeypatch.setattr(runner, "send", send)
+    now = time.time()
+    lv = rm.Live(e["id"], client=None); lv.last_active = now - 30 * 60
+    runner.live[e["id"]] = lv
+    runner.usage[e["id"]] = {"context_used": 400_000}
+    asyncio.run(runner.compact_idle(now))
+    assert sent == []  # idle 30 min: not yet
+    asyncio.run(runner.compact_idle(now + 22 * 60))  # idle 52 min
+    assert sent == [(e["id"], "/compact", True)]  # a quiet turn: no "finished" notification
+    asyncio.run(runner.compact_idle(now + 24 * 60))
+    assert len(sent) == 1  # once per idle stretch
+    lv.last_active, lv.auto_turn = now, False  # you came back
+    asyncio.run(runner.compact_idle(now + 70 * 60))  # idle 70 min: the cache has gone, compacting saves nothing now
+    assert len(sent) == 1
+    runner.usage[e["id"]] = {"context_used": 90_000}
+    asyncio.run(runner.compact_idle(now + 52 * 60))
+    assert len(sent) == 1  # small: not worth it
+    runner.usage[e["id"]] = {"context_used": 400_000}
+    store.set_setting(rm.COMPACT_SKIP, json.dumps([e["id"]]))
+    asyncio.run(runner.compact_idle(now + 52 * 60))
+    assert len(sent) == 1  # opted out
+    store.set_setting(rm.COMPACT_SKIP, "[]"); store.set_setting(rm.COMPACT_IDLE, json.dumps({"min_tokens": 0}))
+    asyncio.run(runner.compact_idle(now + 52 * 60))
+    assert len(sent) == 1  # switched off on this machine

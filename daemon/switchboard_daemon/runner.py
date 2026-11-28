@@ -20,6 +20,9 @@ AGENT_WATCHES, AGENT_MIN_MINUTES = 10, 5  # an agent's own watches: how many, ho
 AGENT_IDEAS = 3  # watch ideas one session may send the user per day
 BANG_TIMEOUT = 120  # seconds a `!command` may run
 BANG_MAX = 30000  # characters of its output kept (each of stdout, stderr)
+COMPACT_IDLE, COMPACT_SKIP = "compact_idle", "compact_skip"  # settings: {min_tokens} (0 = off), [entry ids that never are]
+COMPACT_DEFAULT = 150_000  # compact idle sessions over this many tokens of context
+COMPACT_AFTER, COMPACT_BEFORE = 50 * 60, 58 * 60  # idle long enough, but before the 1-hour prompt cache expires
 AGENT_INBOX = 6  # inbox notes one session may leave per hour
 CALL_GAP = 180  # seconds between calls from one session: a guardrail against a session ringing over and over
 MODES = {"default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"}
@@ -169,6 +172,9 @@ class Live:
     tasks: dict = dataclasses.field(default_factory=dict)  # background tasks (commands, agents) by id: shown, stoppable; running ones keep it open
     unread: list = dataclasses.field(default_factory=list)  # messages in Claude Code's queue, not yet read (mirrored from its transcript)
     qwatch: asyncio.Task = None
+    compacting: bool = False  # Claude Code is compacting the conversation (clients show it)
+    auto_turn: bool = False  # this turn is Switchboard's own (an idle compaction): no "finished" notification
+    compacted_at: float = 0.0  # when it was last compacted for being idle
     sent: list = dataclasses.field(default_factory=list)  # (text, uuid) of messages handed to the CLI mid-turn: what withdraw() cancels
     withdrawn: int = 0  # withdrawn messages whose dequeue hasn't shown up in the transcript yet
 
@@ -310,7 +316,45 @@ class Runner:
         return {self.store.entry(e)["session_id"] for e in self.live if self.store.entry(e)}
 
     async def _emit_state(self, entry_id):
-        await self.broadcast({"type": "state", "entry": entry_id, "state": self.state(entry_id) or "stopped"})
+        lv = self.live.get(entry_id)
+        await self.broadcast({"type": "state", "entry": entry_id, "state": self.state(entry_id) or "stopped",
+                              **({"quiet": True} if lv and lv.auto_turn else {})})  # quiet: Switchboard's own turn, no "finished"
+
+    def compacting(self, entry_id):
+        lv = self.live.get(entry_id)
+        return bool(lv and lv.compacting)
+
+    async def compact_idle(self, now=None):
+        """Sessions idle for a while get compacted just before Claude's prompt cache (1 hour) expires: compacting then
+        reads the conversation from cache, cheaply, and coming back later re-reads a short summary instead of rebuilding
+        the whole conversation at full price. Only big ones (the machine's setting), never busy ones."""
+        cfg = json.loads(self.store.setting(COMPACT_IDLE, "{}") or "{}")
+        floor = int(cfg.get("min_tokens", COMPACT_DEFAULT))
+        skip = set(json.loads(self.store.setting(COMPACT_SKIP, "[]") or "[]"))
+        if floor <= 0:
+            return
+        now = now or time.time()
+        for eid, lv in list(self.live.items()):
+            used = int((self.usage.get(eid) or {}).get("context_used") or 0)
+            idle = now - lv.last_active
+            if (used < floor or eid in skip or lv.working or lv.pending or lv.compacting or lv.compacted_at >= lv.last_active
+                    or any(t.get("status") == "running" for t in self.tasks(eid)) or not COMPACT_AFTER <= idle < COMPACT_BEFORE):
+                continue
+            entry = self.store.entry(eid)
+            if not entry:
+                continue
+            log.info("entry %s idle %d min with %dk tokens: compacting before the cache expires", eid, idle // 60, used // 1000)
+            lv.auto_turn, lv.compacted_at = True, now
+            await self.send(entry, "/compact")
+            lv.compacted_at = lv.last_active = time.time()  # its own turn isn't you coming back
+
+    async def compact_loop(self):
+        while True:
+            await asyncio.sleep(60)
+            try:
+                await self.compact_idle()
+            except Exception:
+                log.exception("idle compaction")
 
     # ---- lifecycle ----
     async def _open(self, entry):
@@ -705,8 +749,19 @@ class Runner:
                     if sub == "init" and data.get("slash_commands"):
                         self.commands = list(data["slash_commands"])
                         await self.broadcast({"type": "commands", "entry": lv.entry_id, "commands": self.commands})
+                    elif sub == "status" and data.get("status") == "compacting":  # Claude Code's own "Compacting…"
+                        lv.compacting = True
+                        await self.broadcast({"type": "compacting", "entry": lv.entry_id, "on": True})
+                    elif sub == "status" and lv.compacting:  # done (or failed): compact_result says which
+                        lv.compacting = False
+                        await self.broadcast({"type": "compacting", "entry": lv.entry_id, "on": False, "result": data.get("compact_result")})
                     elif sub == "compact_boundary":
-                        await self.broadcast({"type": "notice", "entry": lv.entry_id, "text": "Conversation compacted"})
+                        meta = data.get("compact_metadata") or {}
+                        pre, post = meta.get("pre_tokens"), meta.get("post_tokens")
+                        k = lambda n: f"{round(n / 1000)}k" if n and n >= 1000 else str(n)
+                        why = "after being idle" if lv.auto_turn else "automatically (it was nearly full)" if meta.get("trigger") == "auto" else ""
+                        await self.broadcast({"type": "notice", "entry": lv.entry_id,
+                                              "text": f"Conversation compacted{' ' + why if why else ''}" + (f": {k(pre)} → {k(post)} tokens" if pre and post else "")})
                 elif type(m).__name__ == "ResultMessage":
                     await self._usage(lv, m)
                     if m.is_error and lv.interrupted:
@@ -748,6 +803,7 @@ class Runner:
             asyncio.get_running_loop().create_task(self.send(entry, text, images, origin))
         else:
             await self._emit_state(lv.entry_id)
+        lv.auto_turn = False
 
     async def _usage(self, lv, m):
         u = lv.last_usage or {}

@@ -863,7 +863,7 @@
     if (e.type === 'state') {
       const was = Object.values(tree).flatMap((t) => t.entries).find((x) => x.id === e.entry)?.state;
       setEntry(e.entry, { state: e.state as Entry['state'] });
-      if (was === 'working' && e.state === 'ready' && notLooking(e.entry))  // done while you were on another session
+      if (was === 'working' && e.state === 'ready' && !e.quiet && notLooking(e.entry))  // done while you were on another session (not Switchboard's own turn)
         notify(`${entryName(e.entry)} finished`, (lastSaid[e.entry] ?? '').slice(0, 240) || 'Claude is done and waiting for you');
       if (e.state !== 'working' && e.state !== 'waiting') delete lastSaid[e.entry];
       if (was && !LIVE_STATES.includes(was) && LIVE_STATES.includes(e.state)) refresh();  // which subagents run is the daemon's call
@@ -939,6 +939,9 @@
       if (m) histCache.delete(m.url + '|' + e.entry);
       if (selected?.entry.id === e.entry && !selected.sub) messages = [{ type: 'assistant', uuid: api.uid(), message: { content: [{ type: 'text', text: '— Conversation cleared —' }] } }];
       refresh();
+    } else if (e.type === 'compacting') {
+      setEntry(e.entry, { compacting: e.on });
+      if (!e.on && e.result && e.result !== 'success') say(`Compacting ${entryName(e.entry)} didn't work (${e.result})`);
     } else if (e.type === 'notice') {
       if (selected?.entry.id === e.entry && !selected.sub) messages = [...messages, { type: 'assistant', uuid: api.uid(), message: { content: [{ type: 'text', text: `— ${e.text} —` }] } }];
     } else if (e.type === 'terminal_output') {
@@ -1666,6 +1669,11 @@
     }
     catch (e) { const c = (e as Error).message; doomErr = c === 'open_elsewhere' ? "It's open in a terminal on that machine: close it there first." : c; }
   }
+  async function setCompactSkip(m: Machine, e: Entry, on: boolean) {
+    ctx = null;
+    try { dset[m.url] = await api.setSettings(m, { compact_skip: { [e.id]: on } } as any); say(on ? `${e.name} won't be compacted when idle` : `${e.name} is compacted when idle`); }
+    catch (err) { say(`Couldn't change it: ${(err as Error).message}`); }
+  }
   async function togglePin(m: Machine, e: Entry) {  // right-click → Pin / Unpin: pinned sessions sit at the top of their project
     ctx = null;
     const u = await api.updateEntry(m, e.id, { pinned: !e.pinned });
@@ -1723,6 +1731,10 @@
       {#if phone && selected?.entry.id === me.id}<button role="menuitem" onclick={() => { ctx = null; sessOpts = true; }}>Session settings…</button>{/if}
       <button role="menuitem" onclick={() => startRename('e:' + me.id, me.name)}>Rename</button>
       <button role="menuitem" onclick={() => togglePin(mm.machine, me)}>{me.pinned ? 'Unpin' : 'Pin'}</button>
+      {#if (dset[mm.machine.url]?.compact_idle_tokens ?? 0) > 0}
+        {@const skipped = (dset[mm.machine.url]?.compact_skip ?? []).includes(me.id)}
+        <button role="menuitem" title="Big sessions idle for 50 minutes are compacted before Claude's cache expires (Settings → Sessions)" onclick={() => setCompactSkip(mm.machine, me, !skipped)}>{skipped ? 'Compact when idle' : "Don't compact when idle"}</button>
+      {/if}
       <button role="menuitem" disabled={!LIVE_STATES.includes(me.state)} title="Ends the Claude process; it stays in the tree and resumes on your next message, which re-reads its whole history (costly for a long session). To stop what it's doing, use Stop"
         onclick={() => closeSession(mm.machine, me)}>Close session</button>
       {#if isDesktopApp() && !solo}<button role="menuitem" onclick={async () => { const m = mm.machine, en = me; ctx = null; await open(m, en, 'keep'); if (!inWindow[en.id]) popOutCurrent(); }}>Open in new window</button>{/if}
@@ -1957,6 +1969,8 @@
               {#if line.kind === 'image'}
                 {#if line.read}<button type="button" class="readimg" title="Click for full size" onclick={() => (viewImg = line.text)}><img src={line.text} alt="What Claude read" /></button>
                 {:else}<button type="button" class="shotbtn" title="Click for full size" onclick={() => (viewImg = line.text)}><img class="shot" src={line.text} alt="Attachment" /></button>{/if}
+              {:else if line.kind === 'summary'}
+                <details class="summary"><summary>Earlier conversation, compacted into a summary</summary><div class="md">{@html md(line.text)}</div></details>
               {:else if line.kind === 'mail'}
                 <div class="mail" class:out={line.dir === 'out'} role="note" aria-label="{line.dir === 'out' ? 'To' : 'From'} {line.who}">
                   <div class="mailhead">✉ <b>{line.dir === 'out' ? 'To' : 'From'} {line.who}</b></div>
@@ -2042,6 +2056,9 @@
           </div>
         {/if}
         {#if queued[selected.entry.id]}<div class="queued muted small" aria-live="polite">{queued[selected.entry.id]} queued: sends when Claude finishes (Esc puts {queued[selected.entry.id] === 1 ? 'it' : 'them'} back here)</div>{/if}
+        {#if !selected.sub && selected.entry.compacting}
+          <div class="bgbar" role="status" aria-label="Compacting"><div class="bgtop"><span class="bgspin" aria-hidden="true"></span><b>Compacting the conversation…</b><span class="muted small">Claude is summarising it to free up context</span></div></div>
+        {/if}
         {#if !selected.sub && bgRunning(selected.entry)}
           <div class="bgbar" role="region" aria-label="Background tasks">
             <button type="button" class="bgtop" onclick={() => (tasksFor = { machine: selected!.machine, entry: selected!.entry })}>
@@ -2416,6 +2433,13 @@
             {:else}
               {@render defaultsRow(m, 'New sessions on ' + m.name, ns, {}, (k, v) => setDefault(m, k, v))}
             {/if}
+            <h3 class="sub">Compact idle sessions</h3>
+            <label>Compact sessions on {m.name} that sit idle for 50 minutes
+              {#if dset[m.url] === null}<span class="muted small">Needs a newer Switchboard on {m.name}.</span>
+              {:else}<select aria-label="Compact idle sessions" value={dset[m.url]?.compact_idle_tokens ?? 150000} disabled={!dset[m.url]}
+                onchange={async (ev) => { try { dset[m.url] = await api.setSettings(m, { compact_idle_tokens: +(ev.currentTarget as HTMLSelectElement).value }); } catch (e) { say(`Couldn't change ${m.name}: ${(e as Error).message}`); } }}>
+                <option value={0}>Never</option><option value={100000}>Over 100k tokens</option><option value={150000}>Over 150k tokens</option><option value={300000}>Over 300k tokens</option><option value={500000}>Over 500k tokens</option></select>{/if}</label>
+            {@render hint('Saves your plan\'s usage on big sessions.', 'Claude keeps a conversation cached for an hour. A big session compacted just before then is summarised cheaply from the cache; coming back later re-reads the short summary instead of the whole conversation at full price. You lose detail, as with /compact. Right-click a session to keep it out.')}
             <h3 class="sub">Idle sessions</h3>
             <label>Close idle sessions on {m.name}
               {#if dset[m.url] === null}<span class="muted small">Needs a newer Switchboard on {m.name}.</span>
@@ -2974,7 +2998,10 @@
   .argshint { padding: 4px 10px; white-space: pre-wrap; }
   .sesschip { background: none; border: 1px solid var(--s1); border-radius: 6px; color: inherit; padding: 1px 8px; font: inherit; }
   .sesschip:hover { border-color: var(--mauve); }
-  .plan { white-space: nowrap; } .plan.high { color: var(--peach); }
+  .plan { white-space: nowrap; }
+  .log details.summary { align-self: stretch; border: 1px dashed var(--s1); border-radius: 8px; padding: 6px 10px; color: var(--sub0); font-size: 12px; }
+  .log details.summary > summary { cursor: pointer; }
+  .log details.summary .md { margin-top: 6px; max-height: 50vh; overflow: auto; } .plan.high { color: var(--peach); }
   .inputbar textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .quickf { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; padding: 0 12px 8px; }
   .quickf .muted.small { flex-basis: 100%; margin-top: 2px; }
