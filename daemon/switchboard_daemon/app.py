@@ -455,6 +455,7 @@ async def get_settings(request):
                               "projects": json.loads(st.setting(PROJECTS, "[]")),
                               "compact_idle_tokens": int(json.loads(st.setting(runnermod.COMPACT_IDLE, "{}") or "{}").get("min_tokens", runnermod.COMPACT_DEFAULT)),
                               "compact_skip": json.loads(st.setting(runnermod.COMPACT_SKIP, "[]") or "[]"),
+                              "compact_window": int(st.setting(runnermod.COMPACT_WINDOW, str(runnermod.WINDOW_DEFAULT)) or 0),
                               "plans": request.app[RUNNER].plans,  # the plan's limits per account, as last seen
                               "new_session": _defaults(st), "project_defaults": json.loads(st.setting(PROJECT_DEFAULTS, "{}") or "{}"),
                               "claude_default_mode": _claude_default_mode()})
@@ -486,6 +487,10 @@ async def set_settings(request):
         if n not in (0, 100_000, 150_000, 300_000, 500_000):
             raise web.HTTPBadRequest(text=json.dumps({"code": "bad_compact_idle_tokens"}), content_type="application/json")
         request.app[STORE].set_setting(runnermod.COMPACT_IDLE, json.dumps({"min_tokens": n}))
+    if "compact_window" in body:  # sessions compact themselves at this many tokens (0 = Claude's own); from their next start
+        if body["compact_window"] not in (0, 200_000, 300_000, 500_000):
+            raise web.HTTPBadRequest(text=json.dumps({"code": "bad_compact_window"}), content_type="application/json")
+        request.app[STORE].set_setting(runnermod.COMPACT_WINDOW, str(body["compact_window"]))
     if "compact_skip" in body:  # {entry id: true (never compact it when idle) | false}
         cur = set(json.loads(request.app[STORE].setting(runnermod.COMPACT_SKIP, "[]") or "[]"))
         for eid, on in (body["compact_skip"] or {}).items():

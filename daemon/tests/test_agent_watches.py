@@ -187,3 +187,21 @@ def test_idle_sessions_are_compacted_before_the_cache_expires(tmp_path, monkeypa
     store.set_setting(rm.COMPACT_SKIP, "[]"); store.set_setting(rm.COMPACT_IDLE, json.dumps({"min_tokens": 0}))
     asyncio.run(runner.compact_idle(now + 52 * 60))
     assert len(sent) == 1  # switched off on this machine
+
+
+def test_sessions_start_with_the_machines_compaction_size(tmp_path):
+    """Claude Code compacts by itself at CLAUDE_CODE_AUTO_COMPACT_WINDOW: the machine's setting (300k by default),
+    Claude's own when set to 0 or the session is kept out."""
+    import json
+    from switchboard_daemon import runner as rm
+    store = Store(str(tmp_path / "s.db"))
+    e = store.add_entry("sess-1", "emochi", "home", None, None, cwd="/tmp")
+    async def broadcast(ev): pass
+    runner = Runner(store, sdk, broadcast)
+    assert runner._window_env(e) == {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}
+    store.set_setting(rm.COMPACT_WINDOW, "200000")
+    assert runner._window_env(e) == {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "200000"}
+    store.set_setting(rm.COMPACT_SKIP, json.dumps([e["id"]]))
+    assert runner._window_env(e) == {}
+    store.set_setting(rm.COMPACT_SKIP, "[]"); store.set_setting(rm.COMPACT_WINDOW, "0")
+    assert runner._window_env(e) == {}
