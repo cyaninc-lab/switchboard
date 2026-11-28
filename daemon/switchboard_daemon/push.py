@@ -40,7 +40,7 @@ def notice(store, ev, last_state):
     if t == "state":
         was, now = last_state.get(ev["entry"]), ev.get("state")
         last_state[ev["entry"]] = now
-        if was == "working" and now == "ready":
+        if was == "working" and now == "ready" and not ev.get("quiet"):  # quiet: Switchboard's own turn (an idle compaction)
             e = store.entry(ev["entry"]) or {}
             return {"kind": "finished", "entry": ev["entry"], "name": e.get("name") or "A session",
                     "title": f"{e.get('name') or 'A session'} finished", "body": last_state.pop(("said", ev["entry"]), "")[:300] or "Claude is done and waiting for you"}

@@ -76,3 +76,16 @@ def test_notices_go_to_the_relay_when_signed_in(tmp_path):
         assert got == [("Bearer s3cret", {"kind": "question", "title": "x", "machine": f"{url}/d/m1"})]
         await srv.close()
     asyncio.run(t())
+
+
+def test_a_quiet_turn_sends_no_finished_notice(tmp_path):
+    """Switchboard's own turns (an idle compaction) end quietly: no "finished" on the phone."""
+    from switchboard_daemon import push
+    from switchboard_daemon.store import Store
+    st = Store(str(tmp_path / "s.db"))
+    e = st.add_entry("s1", "emochi", "home", None, None, cwd="/tmp")
+    last = {}
+    push.notice(st, {"type": "state", "entry": e["id"], "state": "working", "quiet": True}, last)
+    assert push.notice(st, {"type": "state", "entry": e["id"], "state": "ready", "quiet": True}, last) is None
+    push.notice(st, {"type": "state", "entry": e["id"], "state": "working"}, last)
+    assert push.notice(st, {"type": "state", "entry": e["id"], "state": "ready"}, last)["kind"] == "finished"

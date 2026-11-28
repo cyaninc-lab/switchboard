@@ -13,6 +13,7 @@ export type Entry = {
   id: string; session_id: string; name: string; group: string; pinned: boolean;
   account: string | null; mode: string | null; model: string | null; effort?: string | null;
   usage?: Usage | null;
+  compacting?: boolean;  // Claude Code is compacting its conversation right now
   state: 'new' | 'working' | 'waiting' | 'ready' | 'stopped' | 'terminal' | 'missing' | 'error';
   session: Session | null;
   subagents?: Sub[];
@@ -135,7 +136,7 @@ export const githubIssue = (m: Machine, title: string, body: string) => call<{ u
 export const machineInfo = (m: Machine) => call<{ name: string; daemon: string; sdk: string; os: string }>(m, '/v1/machine');
 export type NewSessionDefaults = { mode?: string; model?: string; effort?: string; account?: string };
 export type Plan = Partial<Record<'five_hour' | 'seven_day', { used: number; resets_at: string | null }>>;
-export type DaemonSettings = { idle_close_minutes: number; plans?: Record<string, Plan>; projects?: string[]; project_order?: string[]; new_session?: NewSessionDefaults; project_defaults?: Record<string, NewSessionDefaults>; claude_default_mode?: string };
+export type DaemonSettings = { idle_close_minutes: number; compact_idle_tokens?: number; compact_skip?: string[]; plans?: Record<string, Plan>; projects?: string[]; project_order?: string[]; new_session?: NewSessionDefaults; project_defaults?: Record<string, NewSessionDefaults>; claude_default_mode?: string };
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export const settings = (m: Machine) => call<DaemonSettings>(m, '/v1/settings');
 // phone notifications: the ntfy server (set on one machine is enough) and the phones subscribed to this daemon
@@ -192,7 +193,8 @@ export type Line =
   | { kind: 'tool'; text: string; name: string; id: string; input: any }
   | { kind: 'diff'; text: string; file: string; lines: DiffLine[]; note?: string; id?: string }
   | { kind: 'todos'; text: string; items: { content: string; status: string; activeForm?: string }[] }
-  | { kind: 'mail'; text: string; dir: 'in' | 'out'; who: string };  // a message between sessions (message_session)
+  | { kind: 'mail'; text: string; dir: 'in' | 'out'; who: string }
+  | { kind: 'summary'; text: string };  // what a compacted conversation was boiled down to (Claude Code's summary)  // a message between sessions (message_session)
 
 // how the daemon delivers another session's message (runner._tools); parsed so history renders it too
 const MAIL_IN = /^Message from the session "([^"]*)" \(sent through Switchboard[^\n]*\):\n\n([\s\S]*)$/;
@@ -202,6 +204,7 @@ const TASK_NOTE = /^\s*<task-notification>[\s\S]*?<summary>([\s\S]*?)<\/summary>
 // Claude Code's own SendMessage from another session on the machine (the daemon adds these to history and live)
 const PEER_IN = /<cross-session-message[^>]*?from-name="([^"]*)"[^>]*>\n?([\s\S]*?)\n?<\/cross-session-message>/;
 const userText = (msg: HistoryMessage, t: string): Line => {
+  if (msg.type === 'user' && /^This session is being continued from a previous conversation/.test(t)) return { kind: 'summary', text: t };
   const peer = msg.type === 'user' ? PEER_IN.exec(t) : null;
   if (peer) return { kind: 'mail', dir: 'in', who: peer[1], text: peer[2] };
   const note = msg.type === 'user' ? TASK_NOTE.exec(t) : null;
@@ -290,7 +293,8 @@ export function render(msg: HistoryMessage): Line[] {
 export type LiveEvent =
   | { type: 'hello'; machine: string }
   | { type: 'subagents'; entry: string }
-  | { type: 'state'; entry: string; state: Entry['state'] | 'ready' }
+  | { type: 'state'; entry: string; state: Entry['state'] | 'ready'; quiet?: boolean }  // quiet: Switchboard's own turn (no "finished")
+  | { type: 'compacting'; entry: string; on: boolean; result?: string | null }
   | { type: 'delta'; entry: string; text: string; kind?: 'thinking' }
   | { type: 'message'; entry: string; message: HistoryMessage }
   | { type: 'permission_request'; entry: string; request_id: string; tool: string; kind: 'tool' | 'question' | 'plan'; input: any; remember: string[] }

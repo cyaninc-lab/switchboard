@@ -16,6 +16,7 @@ from . import patches as patchmod
 from .net import Network, SETTING as NET_SETTING
 from .watches import Watches, KINDS, ACTIONS
 from . import watches as watchmod
+from . import runner as runnermod
 from .runner import MODES, EFFORTS, IDLE_SETTING, IDLE_CHOICES
 from . import logs
 from . import push
@@ -28,6 +29,7 @@ REAPER = web.AppKey("reaper", asyncio.Task)
 TTYS = web.AppKey("ttys", Terminals)
 NET = web.AppKey("net", Network)
 WATCHES, WATCH_TASK = web.AppKey("watches", Watches), web.AppKey("watch_task", asyncio.Task)
+COMPACT_TASK = web.AppKey("compact_task", asyncio.Task)
 PUSH_STATE = web.AppKey("push_state", dict)  # entry id -> last state, to notice a turn finishing
 DESK = web.AppKey("desk", object)
 SENT_REFS = web.AppKey("sent_refs", dict)
@@ -89,6 +91,7 @@ def _entry_view(entry, info, live, runner=None):
     d["group"], d["pinned"] = entry["grp"], bool(entry["pinned"])
     held = runner.state(entry["id"]) if runner else None
     d["usage"] = runner.usage.get(entry["id"]) if runner else None
+    d["compacting"] = runner.compacting(entry["id"]) if runner else False
     d["tasks"] = runner.tasks(entry["id"]) if runner else []
     if info is None and entry.get("cwd"):  # created here, no message yet
         d["state"] = held or "new"
@@ -450,6 +453,8 @@ async def get_settings(request):
     return web.json_response({"idle_close_minutes": int(st.setting(IDLE_SETTING, "0") or 0),
                               "project_order": json.loads(st.setting(PROJECT_ORDER, "[]")),
                               "projects": json.loads(st.setting(PROJECTS, "[]")),
+                              "compact_idle_tokens": int(json.loads(st.setting(runnermod.COMPACT_IDLE, "{}") or "{}").get("min_tokens", runnermod.COMPACT_DEFAULT)),
+                              "compact_skip": json.loads(st.setting(runnermod.COMPACT_SKIP, "[]") or "[]"),
                               "plans": request.app[RUNNER].plans,  # the plan's limits per account, as last seen
                               "new_session": _defaults(st), "project_defaults": json.loads(st.setting(PROJECT_DEFAULTS, "{}") or "{}"),
                               "claude_default_mode": _claude_default_mode()})
@@ -476,6 +481,17 @@ async def set_settings(request):
             if v: cur[g] = v
             else: cur.pop(g, None)
         st.set_setting(PROJECT_DEFAULTS, json.dumps(cur))
+    if "compact_idle_tokens" in body:  # compact sessions idle ~50 min that are over this many tokens; 0 = never
+        n = body["compact_idle_tokens"]
+        if n not in (0, 100_000, 150_000, 300_000, 500_000):
+            raise web.HTTPBadRequest(text=json.dumps({"code": "bad_compact_idle_tokens"}), content_type="application/json")
+        request.app[STORE].set_setting(runnermod.COMPACT_IDLE, json.dumps({"min_tokens": n}))
+    if "compact_skip" in body:  # {entry id: true (never compact it when idle) | false}
+        cur = set(json.loads(request.app[STORE].setting(runnermod.COMPACT_SKIP, "[]") or "[]"))
+        for eid, on in (body["compact_skip"] or {}).items():
+            (cur.add if on else cur.discard)(str(eid))
+        request.app[STORE].set_setting(runnermod.COMPACT_SKIP, json.dumps(sorted(cur)))
+        await _broadcast(request.app, {"type": "settings"})
     if "projects" in body:  # projects made empty (+ Add → New project): they show with no sessions in them
         ps = body["projects"]
         if not isinstance(ps, list) or not all(isinstance(x, str) and x.strip() for x in ps) or len(ps) > 1000:
@@ -967,10 +983,12 @@ def make_app(store: Store, name=None):
         if (path := await asyncio.get_running_loop().run_in_executor(None, login_path)):
             os.environ["PATH"] = path  # sessions get the user's terminal PATH (nvm's node for plugin hooks, ...)
         app[WATCH_TASK] = asyncio.get_running_loop().create_task(app[WATCHES].run())
+        app[COMPACT_TASK] = asyncio.get_running_loop().create_task(app[RUNNER].compact_loop())
         app[REAPER] = asyncio.get_running_loop().create_task(app[RUNNER].reap_loop())
 
     async def stop(app):
         app[WATCH_TASK].cancel()
+        app[COMPACT_TASK].cancel()
         app[REAPER].cancel()
         await app[TTYS].close_all()
         await app[RUNNER].close_all()
