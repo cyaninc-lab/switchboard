@@ -1970,7 +1970,7 @@
                 {#if line.read}<button type="button" class="readimg" title="Click for full size" onclick={() => (viewImg = line.text)}><img src={line.text} alt="What Claude read" /></button>
                 {:else}<button type="button" class="shotbtn" title="Click for full size" onclick={() => (viewImg = line.text)}><img class="shot" src={line.text} alt="Attachment" /></button>{/if}
               {:else if line.kind === 'summary'}
-                <details class="summary"><summary>Earlier conversation, compacted into a summary</summary><div class="md">{@html md(line.text)}</div></details>
+                <details class="summary"><summary>Compacted here: Claude carries on from this summary of the conversation above</summary><div class="md">{@html md(line.text)}</div></details>
               {:else if line.kind === 'mail'}
                 <div class="mail" class:out={line.dir === 'out'} role="note" aria-label="{line.dir === 'out' ? 'To' : 'From'} {line.who}">
                   <div class="mailhead">✉ <b>{line.dir === 'out' ? 'To' : 'From'} {line.who}</b></div>

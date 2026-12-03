@@ -399,7 +399,12 @@ class ClaudeSDKClient:
             await asyncio.sleep(1.5)
             yield SystemMessage("status", {"status": None, "compact_result": "success"})
             yield SystemMessage("compact_boundary", {"compact_metadata": {"trigger": "manual", "pre_tokens": 412000, "post_tokens": 18000}})
-            yield UserMessage("This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\n1. Primary request: fix the feed handler.")
+            log = LIVE_LOG[self.options.resume or self.options.session_id]  # the transcript records it as Claude Code does
+            log[-1]["message"]["content"] = "<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>"
+            summary = "This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\n1. Primary request: fix the feed handler."
+            log.append({"type": "user", "uuid": f"live-{time.time_ns()}-s", "message": {"role": "user", "content": summary}})
+            log.append({"type": "user", "uuid": f"live-{time.time_ns()}-c", "message": {"role": "user", "content": "<local-command-stdout>Compacted </local-command-stdout>"}})
+            yield UserMessage(summary)
             yield ResultMessage()
             return
         if "ask me" in text.lower():  # a clarifying question (AskUserQuestion); "ask me several": pick any

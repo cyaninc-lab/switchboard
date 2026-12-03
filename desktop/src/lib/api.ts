@@ -252,8 +252,11 @@ const bangLines = (msg: HistoryMessage, t: string): Line[] | null => {
   return [{ kind: 'tool', text: `! ${m[1]}`, name: 'Bash', id, input: { command: m[1] } }, { kind: 'result', text: out || '(no output)', id }];
 };
 
+// a bare /compact and its "Compacted" reply: the summary fold already says the conversation was compacted
+const COMPACT_ECHO = /^\s*(<command-name>\/compact<\/command-name>\s*<command-message>[^<]*<\/command-message>\s*<command-args>\s*<\/command-args>|<local-command-stdout>Compacted\b[^<]*<\/local-command-stdout>)\s*$/;
 export function render(msg: HistoryMessage): Line[] {
   const c = msg.message?.content;
+  if (msg.type === 'user' && typeof c === 'string' && COMPACT_ECHO.test(c)) return [];
   if (typeof c === 'string') return bangLines(msg, c) ?? [userText(msg, untag(c))];
   if (!Array.isArray(c)) return [];
   return c.flatMap((b: any): Line[] => {
