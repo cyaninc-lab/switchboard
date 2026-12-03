@@ -122,8 +122,14 @@ test('compacting shows while it runs; the summary folds away; idle compaction is
   await expect(page.getByRole('status', { name: 'Compacting' })).toHaveCount(0);
   await expect(log).toContainText('Conversation compacted: 412k → 18k tokens');
   const summary = log.locator('details.summary');
-  await expect(summary).toContainText('Earlier conversation, compacted into a summary');
+  await expect(summary).toContainText('Compacted here: Claude carries on from this summary of the conversation above');
   await expect(summary.locator('.md')).toBeHidden();  // folded
+  // read back from the transcript, the /compact and its "Compacted" aren't shown as messages from you
+  await page.reload();
+  await page.getByRole('navigation', { name: 'Sessions' }).getByRole('button', { name: /Compact me/ }).click();
+  await expect(log.locator('details.summary')).toContainText('Compacted here: Claude carries on from this summary of the conversation above');
+  await expect(log).not.toContainText('❯/compact');
+  await expect(log).not.toContainText('❯Compacted');
   // the machine's setting, and a session can be kept out from its right-click menu
   await page.getByRole('navigation', { name: 'Sessions' }).getByRole('button', { name: /Compact me/ }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: "Don't auto-compact this session" }).click();

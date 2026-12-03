@@ -84,3 +84,22 @@ def with_mid_turn(session_id, msgs):
         out.append(m)
         out.extend(after.get(m.get("uuid") if isinstance(m, dict) else None, []))
     return out
+
+
+def _through_compactions(parse):
+    """get_session_messages() stops at a compaction (its boundary has no parent), so the conversation from before it
+    vanished from history. Linking each boundary to what it followed (logicalParentUuid) shows the whole thing."""
+    def wrapped(content):
+        entries = parse(content)
+        for d in entries:
+            if d.get("subtype") == "compact_boundary" and not d.get("parentUuid") and d.get("logicalParentUuid"):
+                d["parentUuid"] = d["logicalParentUuid"]
+        return entries
+    return wrapped
+
+
+try:  # ponytail: a private SDK function; if a new SDK renames it, history just starts at the last compaction again
+    from claude_agent_sdk._internal import sessions as _sessions
+    _sessions._parse_transcript_entries = _through_compactions(_sessions._parse_transcript_entries)
+except (ImportError, AttributeError):
+    pass
