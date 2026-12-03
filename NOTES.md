@@ -1,5 +1,2 @@
-- Uses less of your plan: sessions now compact themselves at 300k tokens instead of Claude's ~967k, so every message re-reads far less. Change it in Settings → Sessions → Compaction.
-- Big sessions left idle for 50 minutes are compacted before Claude's cache expires, so coming back later is cheap.
-- You can see compaction now: "Compacting the conversation…" shows while it runs, and the summary folds away.
-- Right-click a session → "Don't auto-compact this session" to keep its full history.
-- `!commands`, as in Claude Code: start a message with ! to run it in the session's folder; Claude sees the output with your next message.
+- Compacted sessions keep their conversation: everything from before a compaction still shows, above the summary, instead of disappearing.
+- After a reload, a compaction no longer shows up as "/compact" and "Compacted" messages from you.
