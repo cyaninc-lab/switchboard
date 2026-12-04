@@ -188,3 +188,32 @@ def test_edit_hunks_from_the_transcript(tmp_path, monkeypatch):
     assert patches.for_session("nope") == {}
     assert patches.from_result("t9", {"structuredPatch": [hunk]}) == {"t9": [hunk]}
     assert patches.from_result("t9", {"structuredPatch": []}) == {} and patches.from_result("t9", "text") == {}
+
+
+def test_listing_is_shared_and_unchanged_sessions_arent_read_again(env, monkeypatch):
+    """A slow machine: clients ask again before a listing ends. Those share it, and a session whose transcript hasn't
+    changed isn't looked up again (finding one lists every project folder)."""
+    store, tmp = env
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp / "claude"))
+    (tmp / "claude" / "projects" / "-w").mkdir(parents=True)
+    for s in SESSIONS:
+        (tmp / "claude" / "projects" / "-w" / f"{s.session_id}.jsonl").write_text("{}\n")
+        store.add_entry(s.session_id, s.summary, "g", None, None)
+    calls = []
+    def info(sid):
+        calls.append(sid); import time; time.sleep(0.2)
+        return next((s for s in SESSIONS if s.session_id == sid), None)
+    monkeypatch.setattr(appmod.sdk, "get_session_info", info)
+    appmod._infos.clear()
+
+    async def go(c):
+        h = await paired(c, store)
+        rs = await asyncio.gather(*[c.get("/v1/entries", headers=h) for _ in range(5)])
+        assert all(r.status == 200 for r in rs) and len((await rs[0].json())["entries"]) == 3
+        assert sorted(calls) == ["s1", "s2", "s3"]  # five requests, one listing
+        await c.get("/v1/entries", headers=h)
+        assert len(calls) == 3  # nothing changed: nothing read again
+        (tmp / "claude" / "projects" / "-w" / "s2.jsonl").write_text("{}\n{}\n")
+        await c.get("/v1/entries", headers=h)
+        assert calls[3:] == ["s2"]
+    run(store, go)

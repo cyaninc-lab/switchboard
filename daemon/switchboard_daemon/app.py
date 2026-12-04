@@ -33,6 +33,7 @@ COMPACT_TASK = web.AppKey("compact_task", asyncio.Task)
 PUSH_STATE = web.AppKey("push_state", dict)  # entry id -> last state, to notice a turn finishing
 DESK = web.AppKey("desk", object)
 SENT_REFS = web.AppKey("sent_refs", dict)
+LISTING = web.AppKey("listing", dict)  # {"job": the listing being built}
 HISTORY = web.AppKey("history", dict)  # (session id, limit) -> (transcript mtime+size, the answer): kept until it changes  # refs of messages already taken (insertion-ordered, the last 500)  # is the user in a desktop window: phone notifications pause
 CLAUDE_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
 
@@ -53,8 +54,11 @@ def open_in_terminal():
 def subagent_tree(session_id):
     """The session's subagents, from Claude Code's sidecars (projects/<p>/<session>/subagents/**/agent-<id>.meta.json).
     parent is the subagent that spawned it (nested), None for ones the session spawned itself."""
-    out = []
-    for meta in glob.glob(str(CLAUDE_DIR / "projects" / "*" / session_id / "subagents" / "**" / "agent-*.meta.json"), recursive=True):
+    out, t = [], patchmod._transcript(session_id)
+    where = Path(t[: -len(".jsonl")]) if t else None  # beside the transcript: not a scan of every project folder
+    if not where or not where.is_dir():
+        return out
+    for meta in glob.glob(str(where / "subagents" / "**" / "agent-*.meta.json"), recursive=True):
         try:
             d = json.loads(Path(meta).read_text(encoding="utf-8"))
             log_file = Path(meta[: -len(".meta.json")] + ".jsonl")
@@ -174,7 +178,7 @@ async def sessions(request):
     found = [s for s in await _off(sdk.list_sessions) if getattr(s, "custom_title", None) != BTW_TITLE]  # side-chat forks aren't sessions to add
     if q:
         found = [s for s in found if any(q in (x or "").lower() for x in (s.summary, s.cwd, s.session_id, getattr(s, "custom_title", None)))]
-        if not found and len(q) == 36 and (info := await _off(sdk.get_session_info, q)):  # not in the list (an old or odd folder)
+        if not found and len(q) == 36 and (info := await _off(session_info, q)):  # not in the list (an old or odd folder)
             found = [info]
     store, out = request.app[STORE], []
     for s in found[offset:offset + limit]:
@@ -183,19 +187,43 @@ async def sessions(request):
     return web.json_response({"total": len(found), "sessions": out})
 
 
+_infos = {}  # session id -> (transcript stamp, its info): read again only when the transcript changed
+
+
+def session_info(session_id):
+    st = patchmod.stamp(patchmod._transcript(session_id))
+    if st and (hit := _infos.get(session_id)) and hit[0] == st:
+        return hit[1]
+    info = sdk.get_session_info(session_id)
+    if st:
+        _infos[session_id] = (st, info)
+    return info
+
+
 async def list_entries(request):
+    """Every client asks every 10 s and gives up after 10: one listing at a time, shared by whoever asks meanwhile, or
+    a slow machine piles up listings nobody waits for and never catches up."""
+    job = request.app[LISTING].get("job")
+    if not job or job.done():
+        job = request.app[LISTING]["job"] = asyncio.ensure_future(_list_entries(request))
+    return web.json_response({"entries": await asyncio.shield(job)})
+
+
+async def _list_entries(request):
     live, runner = await _live(request), request.app[RUNNER]
+    es = request.app[STORE].entries()
+    found = await _off(lambda: [(session_info(e["session_id"]), subagent_tree(e["session_id"])) for e in es])  # one trip
     out = []
-    for e in request.app[STORE].entries():
-        v = _entry_view(e, await _off(sdk.get_session_info, e["session_id"]), live, runner)
-        v["subagents"] = await _off(subagent_tree, e["session_id"])
+    for e, (info, subs) in zip(es, found):
+        v = _entry_view(e, info, live, runner)
+        v["subagents"] = subs
         # running = unfinished and active since this session's process started: a subagent from an earlier process died
         # with it, and older Claude Code versions never wrote `finished`, so old ones would otherwise look alive forever
         lv = runner.live.get(e["id"])
         for a in v["subagents"]:
             a["running"] = bool(lv) and not a["finished"] and not a["stopped"] and a["updated"] >= lv.started * 1000
         out.append(v)
-    return web.json_response({"entries": out})
+    return out
 
 
 NEW_SESSION = "new_session"  # defaults for sessions added from now on: {mode, model, effort, account}; None = Claude Code's own
@@ -247,7 +275,7 @@ async def add_entry(request):
         return web.json_response(_entry_view(e, None, set(), request.app[RUNNER]), status=201)
     if "session_id" not in body:
         raise web.HTTPBadRequest(text=json.dumps({"code": "session_id_or_new"}), content_type="application/json")
-    info = await _off(sdk.get_session_info, body["session_id"])
+    info = await _off(session_info, body["session_id"])
     if info is None:
         raise web.HTTPNotFound(text=json.dumps({"code": "no_such_session"}), content_type="application/json")
     if (old := store.entry_by_session(info.session_id)):
@@ -276,7 +304,7 @@ async def update_entry(request):
         raise web.HTTPNotFound()
     if "name" in body:
         await request.app[RUNNER].rename(e)
-    return web.json_response(_entry_view(e, await _off(sdk.get_session_info, e["session_id"]), await _live(request), request.app[RUNNER]))
+    return web.json_response(_entry_view(e, await _off(session_info, e["session_id"]), await _live(request), request.app[RUNNER]))
 
 
 async def remove_entry(request):
@@ -309,7 +337,7 @@ async def removed_entries(request):
     """Sessions taken off the tree, newest first, to restore or delete for good."""
     out = []
     for e in request.app[STORE].removed_entries():
-        v = _entry_view(e, await _off(sdk.get_session_info, e["session_id"]), set())
+        v = _entry_view(e, await _off(session_info, e["session_id"]), set())
         v["removed"] = int(e["removed"] * 1000)
         out.append(v)
     return web.json_response({"entries": out})
@@ -320,7 +348,7 @@ async def restore_entry(request):
     if not e:
         raise web.HTTPNotFound()
     e = request.app[STORE].restore_entry(e["id"])
-    return web.json_response(_entry_view(e, await _off(sdk.get_session_info, e["session_id"]), await _live(request), request.app[RUNNER]))
+    return web.json_response(_entry_view(e, await _off(session_info, e["session_id"]), await _live(request), request.app[RUNNER]))
 
 
 def _bad(code):
@@ -751,7 +779,7 @@ async def entry_files(request):
     e = request.app[STORE].entry(request.match_info["id"])
     if not e:
         raise web.HTTPNotFound()
-    info = await _off(sdk.get_session_info, e["session_id"])
+    info = await _off(session_info, e["session_id"])
     cwd = e.get("cwd") or getattr(info, "cwd", None)
     if not cwd or not os.path.isdir(cwd):
         return web.json_response({"files": []})
@@ -763,7 +791,7 @@ async def messages(request):
     if not e:
         raise web.HTTPNotFound()
     limit = max(1, int(request.query.get("limit", 200)))
-    if e.get("cwd") and await _off(sdk.get_session_info, e["session_id"]) is None:
+    if e.get("cwd") and await _off(session_info, e["session_id"]) is None:
         return web.json_response({"messages": [], "total": 0})  # new, nothing said yet
     # the answer is kept until the transcript changes: reading a long session's file (100+ MB) took a second or two on
     # every visit. ponytail: the last 32 answers, in memory; a running session's file changes, so it's read again
@@ -798,11 +826,22 @@ async def subagent_messages(request):
     e = request.app[STORE].entry(request.match_info["id"])
     if not e:
         raise web.HTTPNotFound()
-    limit = max(1, int(request.query.get("limit", 400)))
-    msgs = [_plain(m) for m in await _off(sdk.get_subagent_messages, e["session_id"], request.match_info["agent"])]
+    limit, agent = max(1, int(request.query.get("limit", 400))), request.match_info["agent"]
+    # clients poll an open one every few seconds, and a subagent's file can be tens of MB: read it again only if it changed
+    t = patchmod._transcript(e["session_id"])
+    files = glob.glob(os.path.join(glob.escape(t[: -len(".jsonl")]), "subagents", "**", f"agent-{glob.escape(agent)}.jsonl"), recursive=True) if t else []
+    st, cache, key = patchmod.stamp(files[0]) if files else None, request.app[HISTORY], ("sub", e["session_id"], agent, limit)
+    if st and (hit := cache.get(key)) and hit[0] == st:
+        return web.Response(body=hit[1], content_type="application/json")
+    msgs = [_plain(m) for m in await _off(sdk.get_subagent_messages, e["session_id"], agent)]
     for m in msgs:  # shown as its own conversation, not nested under the parent's Agent call
         m["parent_tool_use_id"] = None
-    return web.json_response({"messages": msgs[-limit:], "total": len(msgs)}, dumps=lambda o: json.dumps(o, default=str))
+    body = json.dumps({"messages": msgs[-limit:], "total": len(msgs)}, default=str).encode()
+    if st:
+        cache.pop(key, None); cache[key] = (st, body)
+        while len(cache) > 32:
+            cache.pop(next(iter(cache)))
+    return web.Response(body=body, content_type="application/json")
 
 
 async def ws_handler(request):
@@ -839,7 +878,7 @@ async def ws_handler(request):
                         raise LookupError("no_such_entry")
                 if t == "terminal_open":
                     await runner.stop(eid)  # one writer per session: chat closes while the TUI has it
-                    info = await _off(sdk.get_session_info, entry["session_id"])
+                    info = await _off(session_info, entry["session_id"])
                     argv = [runner.cli_path or "claude", "--resume" if info else "--session-id", entry["session_id"]]
                     if os.environ.get("SWITCHBOARD_MODEL"):
                         argv += ["--model", os.environ["SWITCHBOARD_MODEL"]]
@@ -975,7 +1014,7 @@ def make_app(store: Store, name=None):
     app[RELAY] = {}
     app[DESK] = push.Desk(store, lambda st, n: push.send(st, n))
     app[SENT_REFS] = {}
-    app[HISTORY] = {}  # late-bound: tests stand in for push.send
+    app[HISTORY], app[LISTING] = {}, {}  # late-bound: tests stand in for push.send
     app[RUNNER] = Runner(store, sdk, lambda ev: _broadcast(app, ev))
     app[RUNNER].machine = app[NAME]
     app[TTYS] = Terminals(lambda ev: _broadcast(app, ev))
