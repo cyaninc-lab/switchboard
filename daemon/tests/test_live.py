@@ -391,7 +391,9 @@ def test_subagent_tree_from_sidecars(tmp_path, monkeypatch):
         (folder / f"agent-{aid}.meta.json").write_text(json.dumps(meta))
         (folder / f"agent-{aid}.jsonl").write_text("")
     (d / "agent-broken.meta.json").write_text("{not json")
+    (tmp_path / "claude" / "projects" / "-p" / "sess-1.jsonl").write_text("")  # found beside the session's transcript
     monkeypatch.setattr(appmod, "CLAUDE_DIR", tmp_path / "claude")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     t = {a["id"]: a for a in appmod.subagent_tree("sess-1")}
     assert set(t) == {"aa", "bb", "cc"}
     assert t["aa"]["parent"] is None and t["aa"]["finished"] and t["bb"]["parent"] == "aa" and t["cc"]["parent"] == "bb"

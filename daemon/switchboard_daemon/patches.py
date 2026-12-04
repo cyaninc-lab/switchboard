@@ -3,10 +3,26 @@ writes to the transcript. get_session_messages() drops that part, so history rea
 import glob, json, os
 
 
+_where = {}  # session id -> its transcript: finding one lists every project folder (hundreds on a busy machine)
+
+
 def _transcript(session_id):
     base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    if (p := _where.get((base, session_id))) and os.path.exists(p):
+        return p
     found = glob.glob(os.path.join(base, "projects", "*", f"{glob.escape(session_id)}.jsonl"))
+    if found:
+        _where[(base, session_id)] = found[0]
     return found[0] if found else None
+
+
+def stamp(path):
+    """(mtime, size) of a file, to tell whether it changed; None if it isn't there."""
+    try:
+        st = os.stat(path) if path else None
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size) if st else None
 
 
 def from_result(tool_use_id, result):
