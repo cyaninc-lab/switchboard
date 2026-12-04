@@ -111,6 +111,11 @@ def test_unread_messages_follow_claude_codes_queue(tmp_path, monkeypatch):
         add({"operation": "popAll", "content": "three"})  # interrupted: back to the user
         await asyncio.sleep(1)
         assert runner.unread("e1") == [] and events[-1]["dropped"] == ["three"]
+        # Claude idle (e.g. only a background subagent running): queued and taken in the same moment; clients still hear
+        n = len(events)
+        add({"operation": "enqueue", "content": "progress?"}, {"operation": "dequeue"})
+        await asyncio.sleep(1)
+        assert runner.unread("e1") == [] and events[n:] and events[-1]["items"] == []
         runner.live.pop("e1"); task.cancel()
     asyncio.run(t())
 
