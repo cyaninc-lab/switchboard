@@ -2854,7 +2854,9 @@
   .work.below .divider { width: auto; height: 5px; cursor: row-resize; }
   .divider:hover { background: var(--mauve); }
   .splitpane { flex: 0 0 50%; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--base); }
-  .splithead { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--mantle); border-bottom: 1px solid var(--s0); font-size: 13px; }
+  /* like the main strip: the open tab sits on the pane's edge, joined to it */
+  .splithead { display: flex; align-items: stretch; gap: 8px; padding: 6px 8px 0; background: var(--mantle); box-shadow: inset 0 -1px 0 var(--s0); font-size: 13px; }
+  .splithead > .tiny { align-self: center; margin-bottom: 6px; }
   .splitname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .splitpane iframe { flex: 1; border: 0; width: 100%; background: var(--base); }
   .splitpane iframe.dragging { pointer-events: none; }  /* so a resize drag isn't swallowed by the pane */
