@@ -277,7 +277,7 @@ class Runner:
                     chunk = f.read(size - pos)
                 end = chunk.rfind(b"\n") + 1  # whole lines only; the rest next time
                 pos += end
-                before, dropped = list(lv.unread), []
+                before, dropped, came = list(lv.unread), [], False
                 for line in chunk[:end].splitlines():
                     if b"<cross-session-message" in line and b'"isMeta"' in line:  # another session's SendMessage: not
                         try:  # in the SDK's stream, so shown from here (history reads it the same way: patches.with_mid_turn)
@@ -297,6 +297,7 @@ class Runner:
                     op, t = d.get("operation"), text(d.get("content"))
                     if op == "enqueue":
                         lv.unread.append(t)
+                        came = came or bool(_yours([t]))
                     elif op == "dequeue" and lv.withdrawn:  # Claude Code logs a cancel as a dequeue; withdraw() already took it off
                         lv.withdrawn -= 1
                     elif op == "dequeue" and lv.unread:
@@ -308,7 +309,8 @@ class Runner:
                             lv.unread.pop(0)
                     elif op == "popAll":
                         dropped += lv.unread; lv.unread = []
-                if _yours(lv.unread) != _yours(before) or _yours(dropped):
+                # came: one of yours, even if it was queued and read in the same moment (Claude idle): clients still wait to hear
+                if came or _yours(lv.unread) != _yours(before) or _yours(dropped):
                     await self.broadcast({"type": "unread", "entry": lv.entry_id, "items": _yours(lv.unread), "dropped": _yours(dropped)})
             except OSError:
                 continue
@@ -727,7 +729,8 @@ class Runner:
                     await self.broadcast({"type": "tasks", "entry": lv.entry_id, "tasks": self.tasks(lv.entry_id)})
                     await self.broadcast({"type": "subagents", "entry": lv.entry_id})  # the tree re-reads its subagents
                     continue
-                if not lv.working and type(m).__name__ in ("AssistantMessage", "UserMessage", "StreamEvent"):  # a turn Claude started on its own
+                if not lv.working and type(m).__name__ in ("AssistantMessage", "UserMessage", "StreamEvent") \
+                        and not getattr(m, "parent_tool_use_id", None):  # a turn Claude started on its own (a background subagent's steps aren't one)
                     lv.working, lv.said, lv.origin, lv.turn_text, lv.interrupted = True, False, None, [], False
                     await self._emit_state(lv.entry_id)
                 if type(m).__name__ == "StreamEvent":
