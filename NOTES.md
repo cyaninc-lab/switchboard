@@ -1,2 +1,3 @@
-- Compacted sessions keep their conversation: everything from before a compaction still shows, above the summary, instead of disappearing.
-- After a reload, a compaction no longer shows up as "/compact" and "Compacted" messages from you.
+- A busy machine keeps answering: on a computer with lots of Claude projects, the session list could get so slow that the app said the machine couldn't be reached while it was still working. Listing sessions is now far cheaper and is shared between devices asking at the same time.
+- An open subagent no longer re-reads its whole log every few seconds when nothing has changed.
+- In a split view, the open tab now joins its pane, like the main tabs.
