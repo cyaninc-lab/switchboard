@@ -1,3 +1,1 @@
-- A busy machine keeps answering: on a computer with lots of Claude projects, the session list could get so slow that the app said the machine couldn't be reached while it was still working. Listing sessions is now far cheaper and is shared between devices asking at the same time.
-- An open subagent no longer re-reads its whole log every few seconds when nothing has changed.
-- In a split view, the open tab now joins its pane, like the main tabs.
+- A session with a subagent running in the background no longer looks busy, and a message you send it goes straight in instead of sitting at the bottom with a clock after Claude has already answered.
