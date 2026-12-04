@@ -855,6 +855,13 @@ class Runner:
         await self._emit_state(lv.entry_id)
         try:
             a = await fut
+        except asyncio.CancelledError:
+            # Claude Code withdrew it (e.g. you sent a message while it was open; Claude then asks again): clear the card,
+            # or it stays with nothing listening for its answer. A task, as more awaits here would be cancelled too.
+            loop = asyncio.get_running_loop()
+            loop.create_task(self.broadcast({"type": "permission_resolved", "entry": lv.entry_id, "request_id": rid, "allow": False, "by": "cancelled"}))
+            loop.create_task(self._emit_state(lv.entry_id))
+            raise
         finally:
             lv.pending.pop(rid, None)
             lv.asks.pop(rid, None)
@@ -874,7 +881,7 @@ class Runner:
         keep = [s for s in suggestions if a["remember"] and getattr(s, "destination", None) == a["remember"]]
         return Allow(updated_input=inp, **({"updated_permissions": keep} if keep else {}))
 
-    async def answer(self, request_id, allow, message=None, by="client", remember=None, answers=None, response=None):
+    async def answer(self, request_id, allow, message=None, by="client", remember=None, answers=None, response=None, entry_id=None):
         """First answer wins; later ones are ignored."""
         for lv in self.live.values():
             fut = lv.pending.get(request_id)
@@ -883,6 +890,8 @@ class Runner:
                                 "remember": remember, "answers": answers, "response": response})
                 await self.broadcast({"type": "permission_resolved", "entry": lv.entry_id, "request_id": request_id, "allow": bool(allow), "by": by})
                 return True
+        if not any(request_id in lv.pending for lv in self.live.values()):  # gone (a restart, or Claude withdrew it): its card goes
+            await self.broadcast({"type": "permission_resolved", "entry": entry_id, "request_id": request_id, "allow": False, "by": "gone"})
         return False
 
     async def bang(self, entry, command):
@@ -928,9 +937,8 @@ class Runner:
             lv.queue.clear()  # interrupting drops what was queued behind the current turn, as in Claude Code
             await self.broadcast({"type": "queued", "entry": entry_id, "count": 0, "dropped": True})  # clients put it back in the box
         if lv and lv.working:
-            for fut in list(lv.pending.values()):  # a pending prompt is moot once interrupted
-                if not fut.done():
-                    fut.set_result({"allow": False, "message": "Interrupted", "remember": None, "answers": None, "response": None})
+            for rid in list(lv.pending):  # a pending prompt is moot once interrupted (and its card goes)
+                await self.answer(rid, False, "Interrupted", by="interrupt")
             lv.interrupted = True
             await lv.client.interrupt()
 

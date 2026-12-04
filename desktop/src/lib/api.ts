@@ -301,7 +301,7 @@ export type LiveEvent =
   | { type: 'delta'; entry: string; text: string; kind?: 'thinking' }
   | { type: 'message'; entry: string; message: HistoryMessage }
   | { type: 'permission_request'; entry: string; request_id: string; tool: string; kind: 'tool' | 'question' | 'plan'; input: any; remember: string[] }
-  | { type: 'permission_resolved'; entry: string; request_id: string; allow: boolean; by: string }
+  | { type: 'permission_resolved'; entry: string | null; request_id: string; allow: boolean; by: string }
   | { type: 'mode'; entry: string; mode: string }
   | { type: 'model'; entry: string; model: string | null }
   | { type: 'effort'; entry: string; effort: string | null }

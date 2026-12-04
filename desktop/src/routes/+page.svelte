@@ -909,7 +909,8 @@
           : e.kind === 'plan' ? 'Claude has a plan for you to approve' : `Allow ${e.tool}: ${summary(e.input)}?`);
       }
     } else if (e.type === 'permission_resolved') {
-      prompts[e.entry] = (prompts[e.entry] ?? []).filter((p) => p.request_id !== e.request_id);
+      // by request id alone: a question that's gone (daemon restarted) comes back without its session
+      for (const k in prompts) if (prompts[k].some((p) => p.request_id === e.request_id)) prompts[k] = prompts[k].filter((p) => p.request_id !== e.request_id);
     } else if (e.type === 'mode') {
       setEntry(e.entry, { mode: e.mode });
     } else if (e.type === 'effort') {
