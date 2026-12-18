@@ -1,1 +1,1 @@
-- A session with a subagent running in the background no longer looks busy, and a message you send it goes straight in instead of sitting at the bottom with a clock after Claude has already answered.
+- A session you compacted twice in a row shows its whole conversation again, not just the "Compacted here" line.
