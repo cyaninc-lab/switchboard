@@ -104,12 +104,17 @@ def with_mid_turn(session_id, msgs):
 
 def _through_compactions(parse):
     """get_session_messages() stops at a compaction (its boundary has no parent), so the conversation from before it
-    vanished from history. Linking each boundary to what it followed (logicalParentUuid) shows the whole thing."""
+    vanished from history. Linking each boundary to what it followed (logicalParentUuid) shows the whole thing. A
+    /compact straight after another one names a parent that was never written: then it follows the line before it."""
     def wrapped(content):
         entries = parse(content)
+        seen, last = set(), None
         for d in entries:
             if d.get("subtype") == "compact_boundary" and not d.get("parentUuid") and d.get("logicalParentUuid"):
-                d["parentUuid"] = d["logicalParentUuid"]
+                d["parentUuid"] = d["logicalParentUuid"] if d["logicalParentUuid"] in seen else last
+            if d.get("uuid") and not d.get("isSidechain"):
+                seen.add(d["uuid"])
+                last = d["uuid"]
         return entries
     return wrapped
 
