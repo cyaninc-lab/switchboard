@@ -386,6 +386,23 @@ fn start_embedded(state: &Embedded) {
     }
 }
 
+/// The daemon can go away while the app runs (on the work PC it vanished overnight with nothing in its log, and the app
+/// sat there unable to reach its own machine). Dead for two checks in a row: start it again, the way it ran before.
+fn keep_alive(app: &tauri::AppHandle) {
+    let mut down = 0;
+    loop {
+        std::thread::sleep(Duration::from_secs(15));
+        down = if daemon_alive() { 0 } else { down + 1 };
+        if down < 2 { continue; }
+        down = 0;
+        #[cfg(windows)]
+        if win::task_exists() { let _ = win::run_task(); continue; }  // its process starts the daemon (a running one: ignored)
+        #[cfg(target_os = "linux")]
+        if unit_path().exists() { let _ = systemctl(&["start", "switchboard-daemon"]); continue; }
+        start_embedded(&app.state::<Embedded>());
+    }
+}
+
 pub fn run() {
     if std::env::args().any(|a| a == "--background") {  // the log-on task (Windows): no window, just keep the daemon running
         #[cfg(windows)]
@@ -406,6 +423,8 @@ pub fn run() {
             refresh_service();  // an update: the background service gets this version's daemon too
             // no daemon answering (no background service): run our own for as long as the app runs
             start_embedded(&app.state::<Embedded>());
+            let h = app.handle().clone();
+            std::thread::spawn(move || keep_alive(&h));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![local_daemon, service_status, service_install, service_uninstall, open_local, open_url])
