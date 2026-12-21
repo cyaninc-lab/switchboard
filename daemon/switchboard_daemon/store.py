@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS entries (
   id TEXT PRIMARY KEY, session_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, grp TEXT NOT NULL,
   pinned INTEGER NOT NULL DEFAULT 0, account TEXT, mode TEXT, created REAL);
 """
-ENTRY_FIELDS = ("name", "grp", "pinned", "account", "mode", "model", "effort")
+ENTRY_FIELDS = ("name", "grp", "pinned", "account", "mode", "model", "effort", "overseer")
 
 
 def default_data_dir():
@@ -55,6 +55,8 @@ class Store:
             self.db.execute("ALTER TABLE entries ADD COLUMN effort TEXT")  # None = the model's default
         if "removed" not in cols:
             self.db.execute("ALTER TABLE entries ADD COLUMN removed REAL")  # when it came off the tree (kept, restorable); None = in the tree
+        if "overseer" not in cols:
+            self.db.execute("ALTER TABLE entries ADD COLUMN overseer INTEGER NOT NULL DEFAULT 0")  # may read and control the others (oversee.py)
 
     # settings (daemon-wide, e.g. whether to listen on the Tailscale address)
     def setting(self, key, default=None):

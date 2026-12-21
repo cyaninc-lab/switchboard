@@ -15,7 +15,7 @@ IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 MAX_IMAGE_B64 = 7_000_000  # ~5 MB of image per attachment
 MAX_IMAGES = 10
 TOOLS = ("mcp__switchboard__inbox", "mcp__switchboard__sessions", "mcp__switchboard__message_session", "mcp__switchboard__call_user",
-         "mcp__switchboard__watch")  # allowed without asking
+         "mcp__switchboard__watch", "mcp__switchboard__oversee")  # allowed without asking
 AGENT_WATCHES, AGENT_MIN_MINUTES = 10, 5  # an agent's own watches: how many, how often at most (each wake costs a turn)
 AGENT_IDEAS = 3  # watch ideas one session may send the user per day
 BANG_TIMEOUT = 120  # seconds a `!command` may run
@@ -629,7 +629,47 @@ class Runner:
             await self.broadcast({"type": "inbox", "item": item})
             return say("In the user's inbox (their phone is notified). Opening it takes them to this session.")
 
-        return sdk.create_sdk_mcp_server("switchboard", tools=[
+        async def oversee(args):
+            from . import oversee as ov
+            me = self.store.entry(entry_id) or {}
+            if args.get("action") == "start":
+                name, machine = "", str(args.get("machine") or "")
+            else:
+                name, _, machine = str(args.get("session") or "").rpartition("@")
+                name, machine = (name, machine) if name else (machine, "")  # no @machine: this machine's
+            if machine and machine.lower() != self.machine.lower():  # on another of the user's machines: it acts there
+                p = await peers.find(self.store, machine)
+                if not p:
+                    return say(f'No machine called "{machine}" (the sessions tool lists them).', True)
+                text, err = await peers.oversee(p, {**args, "session": name}, f'{me.get("name")}@{self.machine}',
+                                                wait=ov.ASK_WAIT + 30 if args.get("action") == "ask" else 30)
+                return say(text, err)
+            text, err = await ov.act(self, {**args, "session": name}, me.get("name") or "an overseer", me=entry_id)
+            return say(text, err)
+
+        tools = [] if not (self.store.entry(entry_id) or {}).get("overseer") else [
+            sdk.tool("oversee", "You are this user's overseer: you can see into and steer their other Switchboard sessions (the "
+                     "sessions tool lists them; name@machine for ones on their other machines). action: "
+                     "read {session, last?: messages (default 20), full?: true for whole texts}: what it said and did lately, its state, "
+                     "and any permission request or question it's waiting on, with request_id. "
+                     "ask {session, text}: send it a message and wait for its reply (up to 10 minutes): to interview it or hand it "
+                     "work and get the result (message_session instead doesn't wait). "
+                     "answer {request_id, allow, message?}: allow or deny a permission request (message: why, or what to do instead), "
+                     "approve a plan, or answer a question (message is the answer). You answer for the user: only allow what "
+                     "they'd clearly allow given what they asked for; deny or leave to them anything destructive, irreversible, "
+                     "outward-facing or unclear. "
+                     "interrupt {session}: stop its current turn. stop {session}: close it (a message resumes it). "
+                     "mode {session, mode}: default, acceptEdits, plan, auto, dontAsk or bypassPermissions. model {session, model}. "
+                     "start {folder, text, name?, machine?, mode?, model?}: a new session in that folder (on this machine, or "
+                     "machine), working on text as its task; it reports back to you by message.",
+                     {"type": "object", "properties": {
+                         "action": {"type": "string", "enum": ["read", "ask", "answer", "interrupt", "stop", "mode", "model", "start"]},
+                         "session": {"type": "string"}, "text": {"type": "string"}, "last": {"type": "integer"},
+                         "full": {"type": "boolean"}, "request_id": {"type": "string"}, "allow": {"type": "boolean"},
+                         "message": {"type": "string"}, "mode": {"type": "string"}, "model": {"type": "string"},
+                         "folder": {"type": "string"}, "name": {"type": "string"}, "machine": {"type": "string"}},
+                      "required": ["action"]})(oversee)]
+        return sdk.create_sdk_mcp_server("switchboard", tools=tools + [
             sdk.tool("sessions", "Who you are, and the other Claude sessions in Switchboard by name (and Claude Code's own name, "
                      "when it differs), with their state: this machine's, and (as name@machine) those on the user's other machines. "
                      "Stopped ones are included: unlike SendMessage, message_session can reach them.", {})(sessions),
@@ -970,6 +1010,10 @@ class Runner:
         if effort and effort not in EFFORTS:
             raise ValueError("bad_effort")
         self.store.update_entry(entry_id, effort=effort or None)
+        await self.restart(entry_id)
+
+    async def restart(self, entry_id):
+        """Close it now, or after the running turn: what only applies at start (effort, its tools) takes effect on resume."""
         lv = self.live.get(entry_id)
         if lv and lv.working:
             lv.restart = True

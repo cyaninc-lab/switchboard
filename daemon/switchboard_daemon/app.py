@@ -4,7 +4,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 import claude_agent_sdk as sdk
-from . import __version__, peers
+from . import __version__, peers, oversee
 from .store import Store
 from .runner import Runner, scrub_env, login_path, BTW_TITLE
 from .tty import Terminals
@@ -92,7 +92,7 @@ async def _off(fn, *a, **kw):
 
 def _entry_view(entry, info, live, runner=None):
     d = {k: entry.get(k) for k in ("id", "session_id", "name", "pinned", "account", "mode", "model", "effort")}
-    d["group"], d["pinned"] = entry["grp"], bool(entry["pinned"])
+    d["group"], d["pinned"], d["overseer"] = entry["grp"], bool(entry["pinned"]), bool(entry.get("overseer"))
     held = runner.state(entry["id"]) if runner else None
     d["usage"] = runner.usage.get(entry["id"]) if runner else None
     d["compacting"] = runner.compacting(entry["id"]) if runner else False
@@ -304,6 +304,8 @@ async def update_entry(request):
         raise web.HTTPNotFound()
     if "name" in body:
         await request.app[RUNNER].rename(e)
+    if "overseer" in body:  # its tools are set when it starts: start it again (after the running turn)
+        await request.app[RUNNER].restart(e["id"])
     return web.json_response(_entry_view(e, await _off(session_info, e["session_id"]), await _live(request), request.app[RUNNER]))
 
 
@@ -568,6 +570,15 @@ async def answer_request(request):
     b = await request.json()
     ok = await request.app[RUNNER].answer(b.get("request_id"), b.get("allow"), b.get("message"), by="phone", answers=b.get("answers"))
     return web.json_response({"answered": ok}, status=200 if ok else 409)
+
+
+async def oversee_action(request):
+    """{args, by}: an overseer session on another of the user's machines acts on a session here (oversee.act)."""
+    b = await request.json()
+    if not isinstance(b.get("args"), dict) or not isinstance(b.get("by"), str):
+        raise web.HTTPBadRequest(text=json.dumps({"code": "bad_oversee"}), content_type="application/json")
+    text, err = await oversee.act(request.app[RUNNER], b["args"], b["by"].strip()[:200])
+    return web.json_response({"text": text, "error": err})
 
 
 async def withdraw_message(request):
@@ -1054,7 +1065,7 @@ def make_app(store: Store, name=None):
         web.get("/v1/network", get_network), web.put("/v1/network", set_network),
         web.get("/v1/settings", get_settings), web.put("/v1/settings", set_settings),
         web.get("/v1/push", get_push), web.put("/v1/push", set_push),
-        web.post("/v1/entries/{id}/answer", answer_request), web.post("/v1/entries/{id}/send", send_message), web.post("/v1/entries/{id}/withdraw", withdraw_message), web.post("/v1/entries/{id}/upload", upload_file),
+        web.post("/v1/entries/{id}/answer", answer_request), web.post("/v1/oversee", oversee_action), web.post("/v1/entries/{id}/send", send_message), web.post("/v1/entries/{id}/withdraw", withdraw_message), web.post("/v1/entries/{id}/upload", upload_file),
         web.get("/v1/github", github_status), web.post("/v1/github/device", github_start), web.post("/v1/github/poll", github_poll),
         web.delete("/v1/github", github_sign_out), web.post("/v1/github/issue", github_issue), web.post("/v1/pair_code", pair_code),
         web.post("/v1/peer_token", peer_token), web.get("/v1/peers", get_peers), web.put("/v1/peers", set_peers),

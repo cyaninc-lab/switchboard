@@ -11,7 +11,7 @@ export type Task = { id: string; status: 'running' | 'completed' | 'failed' | 's
   type?: string; tool_use_id?: string; summary?: string; output_file?: string; last_tool_name?: string };
 export type Entry = {
   id: string; session_id: string; name: string; group: string; pinned: boolean;
-  account: string | null; mode: string | null; model: string | null; effort?: string | null;
+  account: string | null; mode: string | null; model: string | null; effort?: string | null; overseer?: boolean;
   usage?: Usage | null;
   compacting?: boolean;  // Claude Code is compacting its conversation right now
   state: 'new' | 'working' | 'waiting' | 'ready' | 'stopped' | 'terminal' | 'missing' | 'error';
@@ -153,7 +153,7 @@ export type Model = { value: string; displayName: string; description?: string; 
 export const models = (m: Machine) => call<{ models: Model[] }>(m, '/v1/models').then((d) => d.models);
 export const addEntry = (m: Machine, body: { session_id?: string; new?: { cwd: string }; name?: string; group?: string; mode?: string; model?: string; account?: string }) =>
   call<Entry>(m, '/v1/entries', { method: 'POST', body: JSON.stringify(body) });
-export const updateEntry = (m: Machine, id: string, body: Partial<{ name: string; group: string; pinned: boolean }>) =>
+export const updateEntry = (m: Machine, id: string, body: Partial<{ name: string; group: string; pinned: boolean; overseer: boolean }>) =>
   call<Entry>(m, `/v1/entries/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
 // sessions taken off the tree (kept with their name, project and settings), and putting one back
 export const removedEntries = (m: Machine) => call<{ entries: (Entry & { removed: number })[] }>(m, '/v1/entries/removed').then((d) => d.entries);

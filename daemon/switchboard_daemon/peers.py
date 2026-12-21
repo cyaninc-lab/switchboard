@@ -77,3 +77,17 @@ async def send(peer, entry_id, text, sender):
                 return None if r.status == 200 else ((await r.json(content_type=None)) or {}).get("code") or f"HTTP {r.status}"
     except Exception as e:
         return f"can't reach it ({type(e).__name__})"
+
+
+async def oversee(peer, args, by, wait=8):
+    """An overseer action on a session there (POST /v1/oversee): (text, is_error)."""
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=wait)) as s:
+            async with s.post(f"{peer['url']}/v1/oversee", json={"args": args, "by": by},
+                              headers={"Authorization": f"Bearer {peer['token']}"}) as r:
+                if r.status == 404:
+                    return f"{peer['name']} runs an older Switchboard without overseer support; update it there.", True
+                d = await r.json(content_type=None)
+                return d["text"], d["error"]
+    except Exception as e:
+        return f"can't reach {peer['name']} ({type(e).__name__})", True
