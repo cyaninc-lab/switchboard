@@ -1,1 +1,2 @@
-- A session you compacted twice in a row shows its whole conversation again, not just the "Compacted here" line.
+- Overseer sessions: right-click a session → Make overseer. It can read your other sessions (on every machine), ask them things and wait for the answer, approve or deny their permission requests and questions, interrupt, stop or switch them, and start new ones. It can't approve its own requests. Every machine needs this version for the overseer to reach its sessions.
+- If the background service on a machine stops, the app starts it again instead of leaving that machine unreachable until a restart.
