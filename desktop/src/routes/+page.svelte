@@ -1674,6 +1674,13 @@
     try { dset[m.url] = await api.setSettings(m, { compact_skip: { [e.id]: on } } as any); say(on ? `${e.name} won't be auto-compacted (from its next start)` : `${e.name} is auto-compacted again`); }
     catch (err) { say(`Couldn't change it: ${(err as Error).message}`); }
   }
+  async function toggleOverseer(m: Machine, e: Entry) {  // right-click: it may read, answer for, steer and start the others
+    ctx = null;
+    const u = await api.updateEntry(m, e.id, { overseer: !e.overseer });
+    if (selected?.entry.id === e.id) selected.entry = u;
+    say(u.overseer ? `${e.name} is an overseer from its next message` : `${e.name} is no longer an overseer`);
+    refresh();
+  }
   async function togglePin(m: Machine, e: Entry) {  // right-click → Pin / Unpin: pinned sessions sit at the top of their project
     ctx = null;
     const u = await api.updateEntry(m, e.id, { pinned: !e.pinned });
@@ -1731,6 +1738,7 @@
       {#if phone && selected?.entry.id === me.id}<button role="menuitem" onclick={() => { ctx = null; sessOpts = true; }}>Session settings…</button>{/if}
       <button role="menuitem" onclick={() => startRename('e:' + me.id, me.name)}>Rename</button>
       <button role="menuitem" onclick={() => togglePin(mm.machine, me)}>{me.pinned ? 'Unpin' : 'Pin'}</button>
+      <button role="menuitem" title="An overseer can read your other sessions on every machine, ask them things and wait for the answer, approve or deny their permission requests, interrupt, stop or switch them, and start new ones" onclick={() => toggleOverseer(mm.machine, me)}>{me.overseer ? 'Stop being the overseer' : 'Make overseer'}</button>
       {#if (dset[mm.machine.url]?.compact_idle_tokens ?? 0) > 0 || (dset[mm.machine.url]?.compact_window ?? 0) > 0}
         {@const skipped = (dset[mm.machine.url]?.compact_skip ?? []).includes(me.id)}
         <button role="menuitem" title="Auto-compaction: at the machine's size, and when idle for 50 minutes (Settings → Sessions). Applies from the session's next start" onclick={() => setCompactSkip(mm.machine, me, !skipped)}>{skipped ? 'Auto-compact this session' : "Don't auto-compact this session"}</button>
@@ -1878,6 +1886,7 @@
                   ondragover={(ev) => overGroup(ev, m, g)} ondrop={(ev) => { if (dragEntry) { ev.preventDefault(); moveToGroup(m, g); } }}>
                   <span class="st {icon(e)}"></span>
                   {#if e.pinned}<span class="pin" aria-label="pinned">★</span>{/if}
+                  {#if e.overseer}<span class="pin" title="Overseer: can read, steer and answer for your other sessions" aria-label="overseer">◉</span>{/if}
                   <span class="ename">{e.name}</span>
                   {#if inWindow[e.id]}<span class="muted small" title={inWindow[e.id] === 'split' ? 'Open in the split' : 'Open in its own window'}>{inWindow[e.id] === 'split' ? '◫' : '⧉'}</span>{/if}
                   {#if bgRunning(e)}<span class="bgbadge" title="{bgRunning(e)} background task{bgRunning(e) === 1 ? '' : 's'} running">⟳ {bgRunning(e)}</span>{/if}
