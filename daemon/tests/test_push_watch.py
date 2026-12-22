@@ -1,5 +1,5 @@
 """Push watches: a local program posts events with the watch's secret; they're gathered into one wake (or inbox note)."""
-import asyncio, os, re, sys, time
+import asyncio, os, re, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from test_live import setup, until
 from switchboard_daemon import app as appmod, watches as wmod
@@ -46,11 +46,11 @@ def test_push_watch(tmp_path, monkeypatch):
 
         # min_gap: the next wake waits that long after the last
         assert (await client.patch(f"/v1/watches/{w['id']}", headers=h, json={"config": {"batch_seconds": 0, "min_gap": 2}})).status == 200
-        await asyncio.sleep(0.5)
-        t0 = time.time()
+        watches = client.server.app[appmod.WATCHES]
+        before = watches.last_push[w["id"]]
         await post("soon")
         await until(ws, lambda m: m["type"] == "inbox", timeout=10)
-        assert time.time() - t0 >= 1.0 and "soon" in runner.live[e["id"]].client.prompt
+        assert watches.last_push[w["id"]] - before >= 2 and "soon" in runner.live[e["id"]].client.prompt  # two wakes, min_gap apart
 
         # over the limit: the oldest go, and the wake says so; JSON {text} works too
         monkeypatch.setattr(wmod, "PUSH_EVENTS", 3)
