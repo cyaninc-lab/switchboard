@@ -1,7 +1,7 @@
 """switchboard-daemon: serve | pair | clients | revoke <hash prefix> | account | update"""
 import argparse, asyncio, os, signal, sys, time
 from aiohttp import web
-from .app import make_app
+from .app import make_app, WATCHES
 from .store import Store, default_data_dir
 
 
@@ -93,6 +93,7 @@ def main():
             from . import net
             net.tailscale_info = lambda: {"name": "demo-box", "dns": "demo-box.tail.ts.net", "ips": ["127.0.0.2"]}  # never the real tailnet
         app = make_app(store, a.name or ("demo" if a.demo else None))
+        app[WATCHES].port = a.port  # push watches' address
         if a.exit_with:
             app.on_startup.append(lambda _app: _watch(a.exit_with))
         supervised = bool(os.environ.get("SWITCHBOARD_SUPERVISED"))  # Windows: the log-on task's process runs it

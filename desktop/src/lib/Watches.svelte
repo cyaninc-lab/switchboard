@@ -11,17 +11,20 @@
   let editing = $state<Partial<Watch> | null>(null);
   let error = $state('');
   let note = $state('');
+  let secret = $state<{ name: string; url: string; secret: string } | null>(null);  // a push watch's, shown once
 
   const KINDS: { kind: WatchKind; label: string; hint: string }[] = [
     { kind: 'schedule', label: 'Schedule', hint: 'Every N minutes, or daily at a time' },
     { kind: 'command', label: 'Command', hint: "When a command's output changes, or it starts failing" },
     { kind: 'http', label: 'HTTP check', hint: 'When an address goes down or comes back' },
     { kind: 'github', label: 'GitHub', hint: "New issues, PRs or failed runs (uses this machine's gh login)" },
+    { kind: 'push', label: 'Push', hint: 'A program on that machine posts events to it: wakes right away, no polling' },
   ];
   const errors: Record<string, string> = {
     name_required: 'Give it a name', bad_kind: 'Pick a kind', schedule_needs_every_minutes_daily_at_or_run_at: 'Set minutes or a daily time',
     'daily_at_must_be_HH:MM': 'Daily time must be HH:MM', command_required: 'Enter a command', url_must_be_http: 'The address must start with http:// or https://',
     'repo_must_be_owner/name': 'Repository must be owner/name', wake_needs_an_entry: 'Pick the session to wake',
+    batch_seconds_must_be_0_to_3600_seconds: 'Gather events for 0 to 3600 seconds', min_gap_must_be_0_to_3600_seconds: 'The gap between wakes is 0 to 3600 seconds',
   };
 
   async function load() { if (machine) try { list = await api.watches(machine); } catch (e) { error = (e as Error).message; } }
@@ -53,7 +56,8 @@
     const keep = { active: editing.config?.active, quiet: editing.config?.quiet };  // hours and quiet survive a kind change
     editing.config = keep.active || keep.quiet ? { ...keep } : {};
     Object.assign(editing.config, k === 'schedule' ? { every_minutes: 60 } : k === 'command' ? { command: '', every_minutes: 15, fire_on: 'change' }
-      : k === 'http' ? { url: 'https://', every_minutes: 5 } : { repo: '', events: ['issues', 'pulls', 'failed_runs'], every_minutes: 10 });
+      : k === 'http' ? { url: 'https://', every_minutes: 5 } : k === 'push' ? { batch_seconds: 10, min_gap: 60 }
+      : { repo: '', events: ['issues', 'pulls', 'failed_runs'], every_minutes: 10 });
   }
   async function save(ev: Event) {
     ev.preventDefault();
@@ -63,11 +67,18 @@
       if (w.kind === 'schedule' && w.config?.daily_at) delete w.config.every_minutes;
       if (w.config && !w.config.active) delete w.config.active;
       if (w.config && w.action !== 'wake') delete w.config.quiet;
-      await api.saveWatch(machine, w);
+      const saved = await api.saveWatch(machine, w);
+      if (saved.secret) secret = { name: saved.name, url: saved.push_url!, secret: saved.secret };
       editing = null; error = '';
       load();
     } catch (e) { error = errors[(e as Error).message] ?? (e as Error).message; }
   }
+  async function rotate(w: Watch) {
+    if (!machine) return;
+    const s = await api.saveWatch(machine, { id: w.id, rotate: true });
+    if (s.secret) secret = { name: s.name, url: s.push_url!, secret: s.secret };
+  }
+  const copy = (t: string, what: string) => navigator.clipboard.writeText(t).then(() => (note = `${what} copied`), () => (note = "Couldn't copy"));
   async function toggle(w: Watch) { if (machine) { await api.saveWatch(machine, { id: w.id, enabled: !w.enabled }); load(); } }
   async function remove(w: Watch) { if (machine) { await api.removeWatch(machine, w.id); load(); } }
   async function test(w: Watch) {
@@ -80,6 +91,7 @@
     const c = w.config;
     const when = c.run_at ? `once at ${c.run_at}` : c.daily_at ? `daily at ${c.daily_at}` : `every ${c.every_minutes ?? 15} min`;
     const ends = [c.until && `until ${c.until}`, c.max_runs && `${c.max_runs} runs`].filter(Boolean).join(', ');
+    if (w.kind === 'push') return `push · gathers ${c.batch_seconds ?? 10} s, wakes at most every ${c.min_gap ?? 60} s${ends ? ` (${ends})` : ''}${hoursText(c.active)}${c.quiet && w.action === 'wake' ? ' · quiet' : ''}`;
     const what = w.kind === 'command' ? `$ ${c.command}` : w.kind === 'http' ? c.url : w.kind === 'github' ? `${c.repo}: ${(c.events ?? []).join(', ')}` : 'scheduled';
     return `${what} · ${when}${ends ? ` (${ends})` : ''}${hoursText(c.active)}${c.quiet && w.action === 'wake' ? ' · quiet' : ''}${c.instructions_file ? ` · steps from ${c.instructions_file}` : c.skill ? ` · /${c.skill}` : ''}`;
   };
@@ -99,6 +111,15 @@
       {#each machines as m (m.url)}<button type="button" class="pill" class:on={machine?.url === m.url} onclick={() => { machine = m; editing = null; }}>{m.name}</button>{/each}
     </div>
 
+    {#if secret}
+      <div class="secret" role="status" aria-label="Push address">
+        <p><b>{secret.name}</b>: a program on {machine?.name} posts each event here, with the secret as <span class="mono">Authorization: Bearer …</span>. The body is the event's text (or JSON <span class="mono">{'{"text": …}'}</span>).</p>
+        <p class="mono small">POST {secret.url} <button class="tiny" onclick={() => copy(secret!.url, 'Address')}>Copy</button></p>
+        <p class="small">Secret, shown only now: put it in that program's own settings, not in a chat or a repository.</p>
+        <p class="mono small"><span aria-label="Secret">{secret.secret}</span> <button class="tiny" onclick={() => copy(secret!.secret, 'Secret')}>Copy</button></p>
+        <button class="tiny" onclick={() => (secret = null)}>Done</button>
+      </div>
+    {/if}
     {#if !editing}
       <ul class="wlist" aria-label="Watches on {machine?.name}">
         {#each list as w (w.id)}
@@ -110,6 +131,7 @@
             </div>
             <div class="wbtns">
               <button class="tiny" onclick={() => test(w)}>Test</button>
+              {#if w.kind === 'push'}<button class="tiny" title="A new secret; the old one stops working" onclick={() => rotate(w)}>New secret</button>{/if}
               <button class="tiny" onclick={() => (editing = structuredClone($state.snapshot(w)))}>Edit</button>
               <button class="tiny" onclick={() => toggle(w)}>{w.enabled ? 'Pause' : 'Resume'}</button>
               <button class="tiny" aria-label="Delete {w.name}" onclick={() => remove(w)}>Delete</button>
@@ -142,6 +164,12 @@
           {:else if editing.kind === 'http'}
             <label>Address<input bind:value={editing.config.url} /></label>
             <label>Every (minutes)<input type="number" min="1" bind:value={editing.config.every_minutes} /></label>
+          {:else if editing.kind === 'push'}
+            <p class="muted small">A program on {machine?.name} posts events to this watch (its address and secret appear when you save). Events that come close together, or while the agent is busy, arrive as one.</p>
+            <div class="grid2">
+              <label>Gather events for (seconds)<input type="number" min="0" max="3600" bind:value={editing.config.batch_seconds} /></label>
+              <label>At most one wake every (seconds)<input type="number" min="0" max="3600" bind:value={editing.config.min_gap} /></label>
+            </div>
           {:else}
             <label>Repository<input bind:value={editing.config.repo} placeholder="owner/name" /></label>
             <div class="checks">
@@ -196,6 +224,8 @@
   .hours { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
   .hours label { width: 110px; }
   .days { display: flex; gap: 4px; flex-wrap: wrap; }
+  .secret { padding: 10px 12px; margin-bottom: 10px; background: var(--mantle); border: 1px solid var(--peach); border-radius: 10px; overflow-wrap: anywhere; }
+  .secret p { margin: 0 0 6px; }
   .wlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
   .wlist li { display: flex; gap: 10px; align-items: center; padding: 10px 12px; background: var(--mantle); border: 1px solid var(--s0); border-radius: 10px; }
   .wlist li.off { opacity: 0.6; }
