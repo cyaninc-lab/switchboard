@@ -88,17 +88,18 @@ export async function pair(url: string, code: string, clientName: string): Promi
 export const entries = (m: Machine) => call<{ entries: Entry[] }>(m, '/v1/entries', { signal: AbortSignal.timeout(10_000) }).then((d) => d.entries);
 export const sessions = (m: Machine, q = '', limit = 50) =>
   call<{ total: number; sessions: Session[] }>(m, `/v1/sessions?q=${encodeURIComponent(q)}&limit=${limit}`);
-export type WatchKind = 'schedule' | 'command' | 'http' | 'github';
+export type WatchKind = 'schedule' | 'command' | 'http' | 'github' | 'push';
 export type Watch = {
   id: string; name: string; entry_id: string | null; kind: WatchKind; config: Record<string, any>;
   action: 'notify' | 'wake'; instructions: string | null; mode: string | null; enabled: boolean; last_fired: number | null;
+  push_url?: string; secret?: string;  // a push watch's, only in the answer that creates it or gives it a new secret
 };
 export type InboxItem = {
   id: number; created: number; source: string; title: string; body: string; watch_id: string | null;
   entry_id: string | null; from_agent: boolean; read: boolean;
 };
 export const watches = (m: Machine) => call<{ watches: Watch[] }>(m, '/v1/watches').then((d) => d.watches);
-export const saveWatch = (m: Machine, w: Partial<Watch>) => w.id
+export const saveWatch = (m: Machine, w: Partial<Watch> & { rotate?: boolean }) => w.id
   ? call<Watch>(m, `/v1/watches/${w.id}`, { method: 'PATCH', body: JSON.stringify(w) })
   : call<Watch>(m, '/v1/watches', { method: 'POST', body: JSON.stringify(w) });
 export const removeWatch = (m: Machine, id: string) => call<void>(m, `/v1/watches/${id}`, { method: 'DELETE' });

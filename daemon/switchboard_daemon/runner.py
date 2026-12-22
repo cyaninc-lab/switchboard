@@ -530,7 +530,16 @@ class Runner:
             op = str(args.get("action") or "list")
             me = self.store.entry(entry_id) or {}
             mine = [w for w in self.store.watches() if w.get("entry_id") == entry_id]
-            nxt = lambda w: wm.shown(self.watches.next_run(w)) if self.watches else "?"
+            nxt = lambda w: ("on each event" if w["kind"] == "push" else wm.shown(self.watches.next_run(w))) if self.watches else "?"
+
+            def push_note(w, done):
+                url = self.watches.push_url(w) if self.watches else f"/v1/watches/{w['id']}/event"
+                return (f'Push watch "{w["name"]}" {done} (id {w["id"]}). A program on this machine wakes it with POST {url}, header '
+                        f'"Authorization: Bearer {self.store.new_watch_secret(w["id"])}", body: the event as text (or JSON {{"text": ...}}). '
+                        "That secret is shown only now and fires only this watch: put it in the program's own config (not in chat "
+                        "or a repository); edit with rotate: true gives a new one. Events within batch_seconds (default "
+                        f"{wm.PUSH_BATCH}), or while you're busy, come as one wake, at most one every min_gap seconds (default {wm.PUSH_GAP}); "
+                        "outside active hours or while paused, posts are refused (409).")
             if op == "list":
                 if not mine:
                     return say("You have no watches. (The user's other watches aren't listed.)")
@@ -559,6 +568,8 @@ class Runner:
                         return say("config must be a JSON object.", True)
                 ch = {k: v for k, v in {"name": args.get("name"), "config": cfg, "instructions": args.get("instructions"),
                                         "action": None if args.get("wake") is None else ("wake" if args["wake"] else "notify")}.items() if v is not None}
+                if args.get("rotate") and not ch:
+                    return say(push_note(w, "has a new secret; the old one no longer works") if w["kind"] == "push" else "Only a push watch has a secret.", w["kind"] != "push")
                 if not ch:
                     return say("Give what to change: name, config (replaces it whole), instructions or wake.", True)
                 if (ch.get("config") or {}).get("every_minutes") is not None and int(ch["config"]["every_minutes"]) < AGENT_MIN_MINUTES:
@@ -597,7 +608,7 @@ class Runner:
                     return say("config must be a JSON object.", True)
             if cfg.get("every_minutes") is not None and int(cfg["every_minutes"]) < AGENT_MIN_MINUTES:
                 return say(f"every_minutes is at least {AGENT_MIN_MINUTES} for a watch you set up.", True)
-            if args.get("kind") != "schedule" and not cfg.get("every_minutes"):
+            if args.get("kind") not in ("schedule", "push") and not cfg.get("every_minutes"):
                 cfg["every_minutes"] = 15
             action = "notify" if args.get("wake") is False else "wake"
             spec = {"name": str(args.get("name") or "").strip(), "kind": args.get("kind"), "config": cfg,
@@ -610,6 +621,9 @@ class Runner:
                                         f'{spec["kind"]} {json.dumps(cfg)}: ' + ("wakes it" if action == "wake" else "tells you"),
                                         watch_id=w["id"], entry_id=entry_id, from_agent=True)
             await self.broadcast({"type": "inbox", "item": item})
+            if w["kind"] == "push":
+                return say(push_note(w, "set up") + (" Each wake brings you the events with the instructions you gave."
+                                                     if action == "wake" else " Each batch goes to the user's inbox."))
             return say(f'Watch "{spec["name"]}" set up (id {w["id"]}); first run {nxt(w)}. '
                        + ("When it fires you're woken with the instructions you gave and what it found."
                           if action == "wake" else "When it fires the user gets it in their inbox."))
@@ -690,7 +704,8 @@ class Runner:
                      "tells the user) when it fires. action: add | list | edit | pause | resume | remove (by id) | suggest. To add: name, kind and "
                      "config, plus instructions (what to do when woken). edit (by id) changes name, config (replaced whole), instructions or "
                      "wake in place. Kinds and config: schedule {every_minutes: N}, {daily_at: \"HH:MM\"} (fires every time) or "
-                     "{run_at: \"YYYY-MM-DD HH:MM\"} (once, then it switches itself off); command {command, every_minutes, fire_on: \"change\"|\"failure\"}; http {url, every_minutes} "
+                     "{run_at: \"YYYY-MM-DD HH:MM\"} (once, then it switches itself off); push {batch_seconds?, min_gap?}: a program on this "
+                     "machine POSTs events and wakes you right away (add returns its URL and secret; edit with rotate: true for a new secret); command {command, every_minutes, fire_on: \"change\"|\"failure\"}; http {url, every_minutes} "
                      "(up <-> down); github {repo: \"owner/name\", events: [issues, pulls, failed_runs], every_minutes}. Any config "
                      "can add active: {from: \"HH:MM\", to: \"HH:MM\", days: [1-7]}; quiet: true makes you answer NOTHING_NEW when "
                      "there's nothing to report (it then never reaches the user); until: \"YYYY-MM-DD HH:MM\" and/or max_runs: N end it "
@@ -706,7 +721,8 @@ class Runner:
                      {"type": "object", "properties": {
                          "action": {"type": "string", "enum": ["add", "list", "edit", "pause", "resume", "remove", "suggest"]},
                          "idea": {"type": "string", "description": "suggest: the watch you'd want, why, and how you imagine it"},
-                         "name": {"type": "string"}, "kind": {"type": "string", "enum": ["schedule", "command", "http", "github"]},
+                         "name": {"type": "string"}, "kind": {"type": "string", "enum": ["schedule", "command", "http", "github", "push"]},
+                         "rotate": {"type": "boolean", "description": "edit a push watch: a new secret (the old one stops working)"},
                          "config": {"type": "object"}, "instructions": {"type": "string"}, "wake": {"type": "boolean"},
                          "id": {"type": "string", "description": "the watch to edit, pause, resume or remove"}},
                       "required": ["action"]})(watch),

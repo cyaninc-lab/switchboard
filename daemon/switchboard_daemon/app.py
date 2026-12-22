@@ -1,5 +1,5 @@
 """HTTP API v1 (phase 1: pairing, machine, sessions, tree entries, history). See docs/protocol.md."""
-import asyncio, dataclasses, glob, itertools, json, os, platform, socket, tempfile, time, uuid
+import asyncio, dataclasses, glob, itertools, json, os, platform, re, socket, tempfile, time, uuid
 from pathlib import Path
 import aiohttp
 from aiohttp import web
@@ -137,8 +137,13 @@ def _relay_device(request):
     return d if isinstance(d, dict) and d.get("id") else None
 
 
+PUSH_PATH = re.compile(r"^/v1/watches/[^/]+/event$")
+
+
 @web.middleware
 async def auth(request, handler):
+    if PUSH_PATH.match(request.path):  # a push watch's event: its own secret, checked by the handler
+        return await handler(request)
     if request.path in ("/v1/pair", "/v1/ws") or not request.path.startswith("/v1/"):  # /v1/ws authenticates with its first message;
         return await handler(request)  # outside /v1 is the web app's public files
     if _relay_device(request):  # one of this machine's account's approved devices, through its relay
@@ -371,6 +376,8 @@ async def add_watch(request):
     _check_watch(body, store)
     w = store.add_watch(body["name"].strip(), body["kind"], body.get("config") or {}, body.get("action", "notify"),
                         body.get("entry_id"), body.get("instructions"), body.get("mode"))
+    if w["kind"] == "push":  # shown this once
+        w = {**w, "push_url": request.app[WATCHES].push_url(w), "secret": store.new_watch_secret(w["id"])}
     return web.json_response(w, status=201)
 
 
@@ -383,7 +390,34 @@ async def update_watch(request):
     if "config" in body or "kind" in body:
         body["state"] = None  # a changed check starts from a fresh baseline
         request.app[WATCHES].due.pop(wid, None)
-    return web.json_response(store.update_watch(wid, **body))
+    was = w["kind"]
+    w = store.update_watch(wid, **body)
+    if w["kind"] == "push" and (body.get("rotate") or was != "push"):
+        w = {**w, "push_url": request.app[WATCHES].push_url(w), "secret": store.new_watch_secret(wid)}  # a new secret: the old stops working
+    return web.json_response(w)
+
+
+async def watch_event(request):
+    """A push watch's event, from a program on this machine: Authorization: Bearer <the watch's secret>; the body is the
+    event's text (or JSON {text}). Events are gathered into one wake (watches.py)."""
+    if request.remote not in ("127.0.0.1", "::1") or request.headers.get(relaymod.RELAYED):
+        raise web.HTTPForbidden(text=json.dumps({"code": "local_only"}), content_type="application/json")
+    store, wid = request.app[STORE], request.match_info["id"]
+    w = store.watch(wid)
+    if not w or w["kind"] != "push" or not store.watch_secret_ok(wid, request.headers.get("Authorization", "").removeprefix("Bearer ").strip()):
+        raise web.HTTPUnauthorized(text=json.dumps({"code": "unauthorized"}), content_type="application/json")
+    if not w["enabled"] or not watchmod.active_now(w["config"], time.time()):
+        raise web.HTTPConflict(text=json.dumps({"code": "watch_inactive"}), content_type="application/json")
+    raw = (await request.read()).decode("utf-8", errors="replace")
+    text = raw
+    if request.content_type == "application/json":
+        try:
+            text = str((json.loads(raw) or {}).get("text") or "")
+        except (ValueError, AttributeError):
+            raise web.HTTPBadRequest(text=json.dumps({"code": "bad_json"}), content_type="application/json")
+    if not text.strip():
+        raise web.HTTPBadRequest(text=json.dumps({"code": "empty_event"}), content_type="application/json")
+    return web.json_response({"queued": request.app[WATCHES].push(w, text)}, status=202)
 
 
 async def remove_watch(request):
@@ -1070,7 +1104,7 @@ def make_app(store: Store, name=None):
         web.delete("/v1/github", github_sign_out), web.post("/v1/github/issue", github_issue), web.post("/v1/pair_code", pair_code),
         web.post("/v1/peer_token", peer_token), web.get("/v1/peers", get_peers), web.put("/v1/peers", set_peers),
         web.get("/v1/watches", list_watches), web.post("/v1/watches", add_watch), web.patch("/v1/watches/{id}", update_watch),
-        web.delete("/v1/watches/{id}", remove_watch), web.post("/v1/watches/{id}/test", test_watch),
+        web.delete("/v1/watches/{id}", remove_watch), web.post("/v1/watches/{id}/test", test_watch), web.post("/v1/watches/{id}/event", watch_event),
         web.get("/v1/inbox", list_inbox), web.post("/v1/inbox/read", read_inbox), web.post("/v1/inbox/{id}/read", read_inbox), web.delete("/v1/inbox/{id}", delete_inbox),
         web.get("/v1/accounts", list_accounts), web.post("/v1/accounts", add_account), web.delete("/v1/accounts/{name}", remove_account),
     ])

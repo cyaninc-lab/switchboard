@@ -1,5 +1,5 @@
 """The daemon's state: one SQLite file (paired clients, pairing codes, tree entries)."""
-import hashlib, json, os, secrets, sqlite3, sys, time, uuid
+import hashlib, hmac, json, os, secrets, sqlite3, sys, time, uuid
 from pathlib import Path
 
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O/1/I/L: read aloud or typed from a terminal
@@ -53,6 +53,8 @@ class Store:
             self.db.execute("ALTER TABLE entries ADD COLUMN model TEXT")  # None = Claude Code's default
         if "effort" not in cols:
             self.db.execute("ALTER TABLE entries ADD COLUMN effort TEXT")  # None = the model's default
+        if "secret" not in {r["name"] for r in self.db.execute("PRAGMA table_info(watches)")}:
+            self.db.execute("ALTER TABLE watches ADD COLUMN secret TEXT")  # a push watch's secret (its hash): fires that watch only
         if "removed" not in cols:
             self.db.execute("ALTER TABLE entries ADD COLUMN removed REAL")  # when it came off the tree (kept, restorable); None = in the tree
         if "overseer" not in cols:
@@ -124,6 +126,7 @@ class Store:
 
     def _watch(self, r):
         d = dict(r)
+        d.pop("secret", None)  # only ever checked here
         d["config"], d["state"], d["enabled"] = json.loads(d["config"] or "{}"), json.loads(d["state"] or "null"), bool(d["enabled"])
         return d
 
@@ -139,6 +142,16 @@ class Store:
         self.db.execute("INSERT INTO watches (id, name, entry_id, kind, config, action, instructions, mode, enabled, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
                         (wid, name, entry_id, kind, json.dumps(config), action, instructions, mode, time.time()))
         return self.watch(wid)
+
+    def new_watch_secret(self, wid):
+        """A push watch's secret: shown once, stored hashed; a new one replaces the old."""
+        token = secrets.token_urlsafe(32)
+        self.db.execute("UPDATE watches SET secret = ? WHERE id = ?", (_hash(token), wid))
+        return token
+
+    def watch_secret_ok(self, wid, token):
+        r = self.db.execute("SELECT secret FROM watches WHERE id = ?", (wid,)).fetchone()
+        return bool(r and r["secret"] and token) and hmac.compare_digest(r["secret"], _hash(token))
 
     def update_watch(self, wid, **changes):
         changes = {k: (json.dumps(v) if k in ("config", "state") else v) for k, v in changes.items() if k in self.WATCH_FIELDS}

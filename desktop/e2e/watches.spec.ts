@@ -63,9 +63,26 @@ test('watches: notify and wake-an-agent both land in the inbox', async ({ page }
   await disk.getByRole('button', { name: 'Delete' }).click();
   await expect(inbox.getByRole('article')).toHaveCount(before - 1);
 
-  // tidy up (the specs share one demo daemon)
+  // a push watch: its address and secret show once; a local program's event lands in the inbox
   await page.getByRole('button', { name: 'Watches' }).click();
-  for (const name of ['Disk check', 'Morning check']) await dlg.getByRole('button', { name: `Delete ${name}` }).click();
+  await dlg.getByRole('button', { name: 'New watch' }).click();
+  await form.getByLabel('Name').fill('Chat relay');
+  await form.getByRole('radio', { name: 'Push' }).click();
+  await form.getByLabel('Gather events for (seconds)').fill('0');
+  await form.getByRole('button', { name: 'Save watch' }).click();
+  const shown = dlg.getByRole('status', { name: 'Push address' });
+  const url = (await shown.locator('p.mono').first().textContent())!.match(/POST (\S+)/)![1];
+  const secret = (await shown.getByLabel('Secret').textContent())!.trim();
+  expect(url).toContain(`127.0.0.1:${DAEMON_PORT}/v1/watches/`);
+  await page.screenshot({ path: 'e2e/.results/push-watch.png' });
+  expect((await fetch(url, { method: 'POST', body: 'Steve: are we on for 3pm?', headers: { Authorization: 'Bearer wrong' } })).status).toBe(401);
+  expect((await fetch(url, { method: 'POST', body: 'Steve: are we on for 3pm?', headers: { Authorization: `Bearer ${secret}` } })).status).toBe(202);
+  await expect(inbox.getByRole('article', { name: /Chat relay/ })).toContainText('are we on for 3pm', { timeout: 10000 });
+  await shown.getByRole('button', { name: 'Done' }).click();
+  await expect(dlg.getByRole('listitem').filter({ hasText: 'Chat relay' })).toContainText('push · gathers 0 s');
+
+  // tidy up (the specs share one demo daemon)
+  for (const name of ['Disk check', 'Morning check', 'Chat relay']) await dlg.getByRole('button', { name: `Delete ${name}` }).click();
   await expect(dlg.getByText('No watches on demo yet.')).toBeVisible();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page.locator('nav .entry.sel').click({ button: 'right' }); await page.getByRole('menuitem', { name: 'Remove from tree' }).click();
