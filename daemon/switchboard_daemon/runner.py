@@ -647,7 +647,7 @@ class Runner:
         async def oversee(args):
             from . import oversee as ov
             me = self.store.entry(entry_id) or {}
-            if args.get("action") == "remove" and "," in str(args.get("session") or ""):  # a clean-up: one at a time
+            if args.get("action") in ("remove", "restore") and "," in str(args.get("session") or ""):  # a clean-up: one at a time
                 out = [await oversee({**args, "session": n.strip()}) for n in str(args["session"]).split(",") if n.strip()]
                 return say("\n".join(o["content"][0]["text"] for o in out), any(o.get("is_error") for o in out))
             if args.get("action") == "start":
@@ -679,11 +679,12 @@ class Runner:
                      "interrupt {session}: stop its current turn. stop {session}: close it (a message resumes it). "
                      "remove {session}: take a stopped or idle session off the tree (comma-separate several; its transcript "
                      "stays, the user can restore it from Removed). "
+                     "restore {session?}: put a removed one back on the tree (comma-separate several; no session lists them). "
                      "mode {session, mode}: default, acceptEdits, plan, auto, dontAsk or bypassPermissions. model {session, model}. "
                      "start {folder, text, name?, machine?, mode?, model?}: a new session in that folder (on this machine, or "
                      "machine), working on text as its task; it reports back to you by message.",
                      {"type": "object", "properties": {
-                         "action": {"type": "string", "enum": ["read", "ask", "answer", "interrupt", "stop", "remove", "mode", "model", "start"]},
+                         "action": {"type": "string", "enum": ["read", "ask", "answer", "interrupt", "stop", "remove", "restore", "mode", "model", "start"]},
                          "session": {"type": "string"}, "text": {"type": "string"}, "last": {"type": "integer"},
                          "full": {"type": "boolean"}, "request_id": {"type": "string"}, "allow": {"type": "boolean"},
                          "message": {"type": "string"}, "mode": {"type": "string"}, "model": {"type": "string"},

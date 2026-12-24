@@ -83,7 +83,11 @@ def test_overseer(tmp_path, monkeypatch):
         assert (await run(action="remove", session=boss["name"])).get("is_error")
         r = await run(action="remove", session="glance, nobody")
         assert r.get("is_error") and "Removed \"glance\"" in text(r) and store.entry(worker["id"])["removed"], text(r)
-        store.restore_entry(worker["id"])
+        r = await run(action="restore")
+        assert '"glance"' in text(r), text(r)
+        r = await run(action="restore", session="glance")
+        assert not r.get("is_error") and "back on the tree" in text(r) and not store.entry(worker["id"])["removed"], text(r)
+        assert (await run(action="restore", session="glance")).get("is_error")  # already back
 
         # start: a new session in a folder, working on its task
         r = await run(action="start", folder=str(tmp_path), text="say hello", name="helper")

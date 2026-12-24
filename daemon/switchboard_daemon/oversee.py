@@ -12,7 +12,7 @@ from .logs import log
 READ_DEFAULT, READ_MAX = 20, 200  # messages read_session returns
 CUT, CUT_FULL = 600, 20000  # characters kept of each text: a summary-sized read by default, everything when asked
 ASK_WAIT = 600  # seconds an ask waits for the reply
-ACTIONS = ("read", "ask", "answer", "interrupt", "stop", "remove", "mode", "model", "start")
+ACTIONS = ("read", "ask", "answer", "interrupt", "stop", "remove", "restore", "mode", "model", "start")
 
 
 def _lines(m, cut):
@@ -60,6 +60,16 @@ async def act(runner, args, by, me=None):
             await runner.answer(rid, bool(args.get("allow")), msg, by=by)
         log.info("overseer %s %s %s's %s request (%s)", by, "allowed" if args.get("allow") else "denied", name, ask["tool"], rid)
         return f'Answered "{name}"\'s {ask["tool"]} request.', False
+    if op == "restore":  # back on the tree from Removed
+        gone = [{**e, "group": e["grp"]} for e in store.removed_entries()]
+        if not str(args.get("session") or "").strip():
+            return "Removed sessions: " + (", ".join(f'"{e["name"]}"' for e in gone[:50]) or "none") + ".", False
+        hit, why = pick(gone, str(args["session"]), " in Removed")
+        if not hit:
+            return why, True
+        store.restore_entry(hit["id"])
+        log.info("overseer %s restored %s to the tree", by, hit["name"])
+        return f'"{hit["name"]}" is back on the tree (stopped; a message resumes it).', False
     hit, why = pick(await runner._local(None), str(args.get("session") or ""))
     if not hit:
         return why, True
