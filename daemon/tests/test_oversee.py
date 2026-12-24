@@ -29,6 +29,16 @@ def test_overseer(tmp_path, monkeypatch):
         assert "Claude: Done: please run the checks" in text(await run(action="read", session="glance", last=5))
         assert (await run(action="answer", request_id="nope", allow=True)).get("is_error")
 
+        # a worker's question wakes the overseer with it; a permission request doesn't
+        await ws.send_json({"type": "send", "entry": worker["id"], "text": "ask me"})
+        q, _ = await until(ws, lambda m: m["type"] == "permission_request" and m["kind"] == "question")
+        told, _ = await until(ws, lambda m: m["type"] == "message" and m["entry"] == boss["id"] and m["message"]["type"] == "user")
+        body = told["message"]["message"]["content"]
+        assert q["request_id"] in body and "Which database should I use?" in body and "SQLite" in body, body
+        await until(ws, lambda m: m["type"] == "state" and m["entry"] == boss["id"] and m["state"] == "ready")
+        await ws.send_json({"type": "permission_reply", "request_id": q["request_id"], "answers": {"Which database should I use?": "SQLite"}})
+        await until(ws, lambda m: m["type"] == "state" and m["entry"] == worker["id"] and m["state"] == "ready")
+
         # it can't approve its own requests
         await ws.send_json({"type": "send", "entry": boss["id"], "text": "please run the checks"})
         own, _ = await until(ws, lambda m: m["type"] == "permission_request" and m["entry"] == boss["id"])
