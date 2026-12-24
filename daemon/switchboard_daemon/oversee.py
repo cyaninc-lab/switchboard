@@ -12,7 +12,7 @@ from .logs import log
 READ_DEFAULT, READ_MAX = 20, 200  # messages read_session returns
 CUT, CUT_FULL = 600, 20000  # characters kept of each text: a summary-sized read by default, everything when asked
 ASK_WAIT = 600  # seconds an ask waits for the reply
-ACTIONS = ("read", "ask", "answer", "interrupt", "stop", "mode", "model", "start")
+ACTIONS = ("read", "ask", "answer", "interrupt", "stop", "remove", "mode", "model", "start")
 
 
 def _lines(m, cut):
@@ -88,6 +88,16 @@ async def act(runner, args, by, me=None):
     if op == "stop":
         await runner.stop(e["id"])
         return f'Stopped "{e["name"]}" (a message resumes it).', False
+    if op == "remove":  # off the tree, as the app's Remove: the transcript stays, the Removed list restores it
+        if runner.state(e["id"]) in ("working", "waiting"):
+            return f'"{e["name"]}" is {runner.state(e["id"])}: stop it first (or let it finish).', True
+        ws = [w["name"] for w in store.watches() if w.get("entry_id") == e["id"] and w.get("enabled")]
+        if ws:
+            return f'"{e["name"]}" has watches that wake it ({", ".join(ws)}): the user should remove or move them first.', True
+        await runner.stop(e["id"])
+        store.remove_entry(e["id"])
+        log.info("overseer %s removed %s from the tree", by, e["name"])
+        return f'Removed "{e["name"]}" from the tree (its transcript is kept: the user can bring it back from Removed in the app).', False
     if op == "mode":
         if args.get("mode") not in MODES:
             return f"mode is one of {', '.join(sorted(MODES))}.", True
