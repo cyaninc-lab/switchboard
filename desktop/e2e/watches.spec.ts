@@ -54,6 +54,14 @@ test('watches: notify and wake-an-agent both land in the inbox', async ({ page }
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await reply.getByRole('button', { name: 'Open session' }).click();
   await expect(page.getByText('/srv/agents/shorts-app')).toBeVisible();
+  // the watch's prompt shows in the chat as the watch's own folded card, not as something you typed
+  const card = page.getByRole('group', { name: 'Watch Morning check' }).last();
+  await expect(card.locator('summary')).toContainText('Morning check ·');
+  await expect(card.locator('.watchbody')).toBeHidden();
+  await card.locator('summary').click();
+  await expect(card.locator('.watchbody')).toContainText('Summarise anything new.');
+  await expect(page.locator('.you').filter({ hasText: 'Switchboard watch' })).toHaveCount(0);
+  await page.screenshot({ path: 'e2e/.results/watch-card.png' });
   await inbox.getByRole('button', { name: 'Mark all read' }).click();
   await expect(page.getByRole('button', { name: 'Inbox (0 unread)' })).toBeVisible();
 
