@@ -23,7 +23,7 @@ def test_push_permission_answer_finish_and_reply(tmp_path, monkeypatch):
         relay_url = str(fake.make_url("")).rstrip("/")
         store.set_setting(relay.URL, relay_url); store.set_setting(relay.ID, "m1"); store.set_setting(relay.SECRET, "s")
         r = await client.get("/v1/push", headers=h)
-        assert await r.json() == {"voice": "", "listen": "", "pause_at_desk": True, "at_desk": False}
+        assert await r.json() == {"voice": "", "listen": "", "pause_at_desk": True, "overseer_only": False, "at_desk": False}
         r = await client.put("/v1/push", headers=h, json={"voice": "http://fantome:8100/", "listen": "http://fantome:8102"})
         assert (await r.json())["voice"] == "http://fantome:8100" and (await r.json())["listen"] == "http://fantome:8102"
         assert (await client.put("/v1/push", headers=h, json={"voice": "ftp://x"})).status == 400
