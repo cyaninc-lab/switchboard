@@ -62,6 +62,21 @@ test('watches: notify and wake-an-agent both land in the inbox', async ({ page }
   await expect(card.locator('.watchbody')).toContainText('Summarise anything new.');
   await expect(page.locator('.you').filter({ hasText: 'Switchboard watch' })).toHaveCount(0);
   await page.screenshot({ path: 'e2e/.results/watch-card.png' });
+  // a quiet watch whose agent had nothing new: that whole turn stays out of the chat
+  const { url: mu, token } = JSON.parse(await page.evaluate(() => localStorage.getItem('switchboard.machines')!))[0];
+  const h = { Authorization: `Bearer ${token}` };
+  const eid = (await (await page.request.get(`${mu}/v1/entries`, { headers: h })).json()).entries.find((e: any) => e.name === 'Deploy #52 rolled back').id;
+  const qw = await (await page.request.post(`${mu}/v1/watches`, { headers: h, data: { name: 'Quiet check', kind: 'schedule', action: 'wake',
+    entry_id: eid, config: { every_minutes: 600, quiet: true }, instructions: 'Say if anything changed on this quiet day.' } })).json();
+  await page.request.post(`${mu}/v1/watches/${qw.id}/test`, { headers: h });
+  // the turn happened (the daemon has it) ...
+  await expect.poll(async () => JSON.stringify(await (await page.request.get(`${mu}/v1/entries/${eid}/messages`, { headers: h })).json()), { timeout: 10000 })
+    .toContain('NOTHING_NEW');
+  await page.waitForTimeout(500);
+  // ... and the chat doesn't show it
+  await expect(page.getByRole('group', { name: 'Watch Quiet check' })).toHaveCount(0);
+  await expect(page.getByRole('log', { name: 'Session history' })).not.toContainText('NOTHING_NEW');
+  await page.request.delete(`${mu}/v1/watches/${qw.id}`, { headers: h });
   await inbox.getByRole('button', { name: 'Mark all read' }).click();
   await expect(page.getByRole('button', { name: 'Inbox (0 unread)' })).toBeVisible();
 

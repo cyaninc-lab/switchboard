@@ -207,6 +207,27 @@ const WATCH_IN = /^Switchboard watch "([^"]*)" fired: ([^\n]*?)\.?\n\n([\s\S]*)$
 const TASK_NOTE = /^\s*<task-notification>[\s\S]*?<summary>([\s\S]*?)<\/summary>[\s\S]*<\/task-notification>\s*$/;
 // Claude Code's own SendMessage from another session on the machine (the daemon adds these to history and live)
 const PEER_IN = /<cross-session-message[^>]*?from-name="([^"]*)"[^>]*>\n?([\s\S]*?)\n?<\/cross-session-message>/;
+// a watch woke the session and it had nothing to say (NOTHING_NEW, watches.NOTHING): the whole turn, from the
+// watch's prompt to that reply, stays out of the chat. A turn still running, or one that said something, shows.
+const said = (m: HistoryMessage) => typeof m.message?.content === 'string' ? m.message.content
+  : (Array.isArray(m.message?.content) ? m.message.content : []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n');
+export function hideQuiet(msgs: HistoryMessage[]): HistoryMessage[] {
+  const out: HistoryMessage[] = [];
+  let span: HistoryMessage[] | null = null;
+  for (const m of msgs) {
+    const t = said(m).trim();
+    if (m.type === 'user' && t) {  // a prompt (tool results carry no text): a watch's starts a span, anything else ends one
+      if (span) out.push(...span);
+      span = WATCH_IN.test(t) ? [m] : null;
+      if (!span) out.push(m);
+    } else if (span) {
+      if (m.type === 'assistant' && t.replace(/^[.*`'"\s]+|[.*`'"\s]+$/g, '').toUpperCase() === 'NOTHING_NEW') span = null;
+      else span.push(m);
+    } else out.push(m);
+  }
+  if (span) out.push(...span);
+  return out;
+}
 const userText = (msg: HistoryMessage, t: string): Line => {
   if (msg.type === 'user' && /^This session is being continued from a previous conversation/.test(t)) return { kind: 'summary', text: t };
   const peer = msg.type === 'user' ? PEER_IN.exec(t) : null;
