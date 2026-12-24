@@ -1,2 +1,2 @@
-- An overseer session is told when another session on its machine asks you a question, so it can answer it for you or leave it to you.
-- When a watch wakes a session, its message now shows in the chat as the watch's own card (click to see the details), not as something you typed. Messages from sessions on your other machines show as message cards too.
+- New in Settings → Notifications: "Only the overseer notifies me". On a machine with an overseer, the other sessions stop sending desktop and phone notifications; the overseer hears about every question and permission request there and tells you when you're needed. A machine with no overseer notifies as usual.
+- When a watch wakes a session and there's nothing new, that check no longer shows up in the chat.
