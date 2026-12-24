@@ -39,6 +39,27 @@ def test_overseer(tmp_path, monkeypatch):
         await ws.send_json({"type": "permission_reply", "request_id": q["request_id"], "answers": {"Which database should I use?": "SQLite"}})
         await until(ws, lambda m: m["type"] == "state" and m["entry"] == worker["id"] and m["state"] == "ready")
 
+        # only the overseer notifies: the others' notices stay off the phone, and it hears of permission requests too
+        from switchboard_daemon import push
+        desk = client.server.app[appmod.DESK]
+        note = lambda eid: {"kind": "finished", "entry": eid}
+        assert desk.filter(note(worker["id"])) is not None or desk.present()  # off by default
+        r = await client.put("/v1/push", headers=h, json={"overseer_only": True})
+        assert (await r.json())["overseer_only"] is True
+        assert push.silenced(store, worker["id"]) and not push.silenced(store, boss["id"])
+        assert desk.filter(note(worker["id"])) is None and desk.filter({"kind": "call", "entry": worker["id"]}) is None
+        assert desk.filter({"kind": "resolved", "entry": worker["id"], "request_id": "x"})  # taking one away still works
+        await ws.send_json({"type": "send", "entry": worker["id"], "text": "please run the checks"})
+        p, _ = await until(ws, lambda m: m["type"] == "permission_request" and m["entry"] == worker["id"])
+        told, _ = await until(ws, lambda m: m["type"] == "message" and m["entry"] == boss["id"] and m["message"]["type"] == "user")
+        body = told["message"]["message"]["content"]
+        assert p["request_id"] in body and "permission to use Bash" in body and "Only you notify" in body, body
+        await until(ws, lambda m: m["type"] == "state" and m["entry"] == boss["id"] and m["state"] == "ready")
+        await ws.send_json({"type": "permission_reply", "request_id": p["request_id"], "allow": True})
+        await until(ws, lambda m: m["type"] == "state" and m["entry"] == worker["id"] and m["state"] == "ready")
+        await client.put("/v1/push", headers=h, json={"overseer_only": False})
+        assert not push.silenced(store, worker["id"])
+
         # it can't approve its own requests
         await ws.send_json({"type": "send", "entry": boss["id"], "text": "please run the checks"})
         own, _ = await until(ws, lambda m: m["type"] == "permission_request" and m["entry"] == boss["id"])

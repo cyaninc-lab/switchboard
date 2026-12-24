@@ -46,3 +46,34 @@ test('desktop: the daemons know you are in the window (phone notifications pause
   await page.evaluate(() => { document.hasFocus = () => false; window.dispatchEvent(new Event('blur')); });  // switched to another window
   await expect.poll(atDesk).toBe(false);
 });
+
+test('desktop: "only the overseer notifies me" keeps the other sessions quiet', async ({ page }) => {
+  const { h, a, b, names } = await setup(page);
+  await page.request.patch(`${url}/v1/entries/${b}`, { headers: h, data: { overseer: true } });
+  try {
+    await page.goto('/');
+    const tree = page.getByRole('navigation', { name: 'Sessions' });
+    await expect(tree.getByRole('button', { name: names.a })).toBeVisible();  // loaded (it reads the setting as it connects)
+    await page.waitForTimeout(1000);
+    await page.getByRole('button', { name: 'Settings' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('tab', { name: 'Notifications' }).click();
+    await dialog.getByRole('checkbox', { name: /Only the overseer notifies me/ }).check();
+    await expect.poll(async () => (await (await page.request.get(`${url}/v1/push`, { headers: h })).json()).overseer_only).toBe(true);
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.evaluate(() => ((window as any).__notes = []));  // from here on
+    await tree.getByRole('button', { name: names.a }).click();
+    const input = page.getByLabel('Message this session');
+    await input.fill('start the background build');
+    await input.press('Enter');
+    await expect(page.getByRole('log', { name: 'Session history' })).toContainText('Done: start the background build');
+    await tree.getByRole('button', { name: names.b }).click();
+    await expect(page.getByRole('log', { name: 'Session history' })).not.toContainText('Done: start the background build');
+    await page.waitForTimeout(4000);  // "finished" would have come by now (it does in the test above)
+    expect(await page.evaluate(() => (window as any).__notes)).toEqual([]);
+  } finally {
+    await page.request.put(`${url}/v1/push`, { headers: h, data: { overseer_only: false } });
+    await page.request.patch(`${url}/v1/entries/${b}`, { headers: h, data: { overseer: false } });
+  }
+  void a;
+});

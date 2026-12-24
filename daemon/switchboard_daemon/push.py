@@ -68,6 +68,13 @@ async def send(store, note):
 
 
 PAUSE = "push_pause_at_desk"  # setting: "1" (default) / "0"
+OVERSEER_ONLY = "notify_overseer_only"  # setting: "1" / "0" (default): while this machine has an overseer, only it notifies
+
+
+def silenced(store, entry_id):
+    """Only the overseer notifies, and this isn't one (a machine with no overseer notifies as usual)."""
+    return store.setting(OVERSEER_ONLY, "0") == "1" and not (store.entry(entry_id) or {}).get("overseer") \
+        and any(e.get("overseer") for e in store.entries())
 
 
 class Desk:
@@ -106,6 +113,8 @@ class Desk:
         if k == "resolved":
             self.held.pop((note.get("entry"), note.get("request_id")), None)
             return note
+        if silenced(self.store, note.get("entry")):
+            return None
         if k == "call" or not self.enabled() or not self.present():
             return note  # a call is Claude asking for you on purpose (rate-limited): it always rings
         if k in ("tool", "question", "plan"):

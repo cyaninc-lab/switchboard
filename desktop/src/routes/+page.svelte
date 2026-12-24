@@ -275,9 +275,16 @@
   // what the phone's listener has (PushService.kt): the relay, this phone's sign-in, the machines its buttons answer
   let pushCfg: { relay: string; secret: string; machines: Machine[] } | null = null;
   let pauseAtDesk = $state(true);  // the daemons' setting: no phone notifications while you're in a desktop window
+  let overseerOnly = $state(false);  // the daemons' setting: while a machine has an overseer, only it notifies
+  // only the overseer notifies, and this isn't it (a machine with no overseer notifies as usual); the daemon does the same for phones
+  const silenced = (m: Machine | undefined, id?: string | null) => {
+    const es = (m && tree[m.url]?.entries) || [];
+    return overseerOnly && es.some((x) => x.overseer) && !es.find((x) => x.id === id)?.overseer;
+  };
   async function syncPush() {
     const infos = await Promise.all(machines.map((m) => api.push(m).catch(() => null)));
     pauseAtDesk = !infos.some((i) => i?.pause_at_desk === false);
+    overseerOnly = infos.some((i) => i?.overseer_only);
     if (!isPhoneApp() || !acctLocal || !acct) return;  // a signed-in, approved phone listens on its account's relay
     pushCfg = { relay: acctLocal.relay, secret: acctLocal.secret, machines: machines.map((m) => $state.snapshot(m)) };
     await setPhonePush({ ...pushCfg, ...pushPrefs }).then(() => (pushOn = true), (e) => say(`Notifications: ${(e as Error).message ?? e}`));
@@ -289,6 +296,9 @@
     const read = () => phonePushStatus().then((x) => (pushState = x)).catch(() => {});
     read(); const t = setInterval(read, 5000); return () => clearInterval(t);
   });
+  async function saveOverseerOnly() {
+    await Promise.all(machines.map((m) => api.setPush(m, { overseer_only: overseerOnly }).catch(() => null)));
+  }
   async function savePauseAtDesk() {
     await Promise.all(machines.map((m) => api.setPush(m, { pause_at_desk: pauseAtDesk }).catch(() => null)));
   }
@@ -854,7 +864,7 @@
     if ('entry' in e && e.entry && (e.type === 'message' || e.type === 'delta' || (e.type === 'state' && e.state === 'working'))) seen[e.entry] = Date.now();
     if (e.type === 'inbox' && m) {
       inboxBy[m.url] = [e.item, ...(inboxBy[m.url] ?? [])];
-      if (!solo) notify(`${e.item.source}${e.item.from_agent ? ' (agent)' : ''}`, `${e.item.title}: ${e.item.body}`);
+      if (!solo && !silenced(m, e.item.entry_id)) notify(`${e.item.source}${e.item.from_agent ? ' (agent)' : ''}`, `${e.item.title}: ${e.item.body}`);
       return;
     }
     if ((e.type === 'inbox_read' || e.type === 'inbox_removed') && m) { loadInbox(m); return; }
@@ -863,7 +873,7 @@
     if (e.type === 'state') {
       const was = Object.values(tree).flatMap((t) => t.entries).find((x) => x.id === e.entry)?.state;
       setEntry(e.entry, { state: e.state as Entry['state'] });
-      if (was === 'working' && e.state === 'ready' && !e.quiet && notLooking(e.entry))  // done while you were on another session (not Switchboard's own turn)
+      if (was === 'working' && e.state === 'ready' && !e.quiet && notLooking(e.entry) && !silenced(m, e.entry))  // done while you were on another session (not Switchboard's own turn)
         notify(`${entryName(e.entry)} finished`, (lastSaid[e.entry] ?? '').slice(0, 240) || 'Claude is done and waiting for you');
       if (e.state !== 'working' && e.state !== 'waiting') delete lastSaid[e.entry];
       if (was && !LIVE_STATES.includes(was) && LIVE_STATES.includes(e.state)) refresh();  // which subagents run is the daemon's call
@@ -904,7 +914,7 @@
       const again = (prompts[e.entry] ?? []).some((p) => p.request_id === e.request_id);  // sent again on reconnecting
       if (!again) prompts[e.entry] = [...(prompts[e.entry] ?? []), { request_id: e.request_id, tool: e.tool, kind: e.kind ?? 'tool', input: e.input, remember: e.remember ?? [] }];
       // a session you're not looking at needs you: say so outside the app too
-      if (!again && notLooking(e.entry)) {
+      if (!again && notLooking(e.entry) && !silenced(m, e.entry)) {
         notify(`${entryName(e.entry)} needs you`, e.kind === 'question' ? (e.input?.questions?.[0]?.question ?? 'Claude has a question')
           : e.kind === 'plan' ? 'Claude has a plan for you to approve' : `Allow ${e.tool}: ${summary(e.input)}?`);
       }
@@ -2516,6 +2526,8 @@
         {#if linkMsg}<p class="muted small" role="status">{linkMsg}</p>{/if}
       {:else if setTab === 'notifications'}
         <p class="muted small">{acct ? 'Your phones get notifications through your account: nothing to set up.' : 'Sign in on each device (Settings → Account) and your phones get notifications through your account.'}</p>
+        <label class="toggle"><input type="checkbox" bind:checked={overseerOnly} onchange={saveOverseerOnly} />
+          <span><b>Only the overseer notifies me</b><br />{@render hint('Other sessions stay quiet, on this computer and your phone.', "Applies on each machine that has an overseer (right-click a session → Make overseer). It hears about every question and permission request there and tells you when you're needed. A machine with no overseer notifies as usual.")}</span></label>
         <label class="toggle"><input type="checkbox" bind:checked={pauseAtDesk} onchange={savePauseAtDesk} />
           <span><b>Pause while I'm in Switchboard on a computer</b><br />{@render hint('Your phone stays quiet while you watch.', "While a Switchboard window on a computer is in front and you've used it in the last 3 minutes. A question still unanswered when you leave goes to the phone then.")}</span></label>
         {#if isPhoneApp()}
