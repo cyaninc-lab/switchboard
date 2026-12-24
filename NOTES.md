@@ -1,1 +1,2 @@
-- Push watches: a program on the machine can wake a session the moment something happens, instead of the session checking every few minutes. Watches → New watch → Push gives an address and a secret to post events to. Events that arrive close together are gathered into one wake, and a session is woken at most once a minute by default. Only programs on the same machine can post.
+- An overseer session is told when another session on its machine asks you a question, so it can answer it for you or leave it to you.
+- When a watch wakes a session, its message now shows in the chat as the watch's own card (click to see the details), not as something you typed. Messages from sessions on your other machines show as message cards too.
