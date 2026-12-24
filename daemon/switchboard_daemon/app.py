@@ -581,7 +581,8 @@ async def get_push(request):
     themselves go through the account's relay: nothing to set here."""
     st = request.app[STORE]
     return web.json_response({"voice": st.setting(push.VOICE, ""), "listen": st.setting(push.LISTEN, ""),
-                              "pause_at_desk": st.setting(push.PAUSE, "1") != "0", "at_desk": request.app[DESK].present()})
+                              "pause_at_desk": st.setting(push.PAUSE, "1") != "0",
+                              "overseer_only": st.setting(push.OVERSEER_ONLY, "0") == "1", "at_desk": request.app[DESK].present()})
 
 
 async def set_push(request):
@@ -596,6 +597,8 @@ async def set_push(request):
             st.set_setting(key, (body[k] or "").rstrip("/"))
     if "pause_at_desk" in body:  # no phone notifications while the user is in a desktop window (on by default)
         st.set_setting(push.PAUSE, "1" if body["pause_at_desk"] else "0")
+    if "overseer_only" in body:  # while the machine has an overseer, only it notifies (desktop and phone)
+        st.set_setting(push.OVERSEER_ONLY, "1" if body["overseer_only"] else "0")
     return await get_push(request)
 
 
