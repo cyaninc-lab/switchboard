@@ -195,10 +195,13 @@ export type Line =
   | { kind: 'diff'; text: string; file: string; lines: DiffLine[]; note?: string; id?: string }
   | { kind: 'todos'; text: string; items: { content: string; status: string; activeForm?: string }[] }
   | { kind: 'mail'; text: string; dir: 'in' | 'out'; who: string }
+  | { kind: 'watch'; text: string; who: string; title: string }  // a watch woke the session: its name, what happened, the prompt
   | { kind: 'summary'; text: string };  // what a compacted conversation was boiled down to (Claude Code's summary)  // a message between sessions (message_session)
 
 // how the daemon delivers another session's message (runner._tools); parsed so history renders it too
-const MAIL_IN = /^Message from the session "([^"]*)" \(sent through Switchboard[^\n]*\):\n\n([\s\S]*)$/;
+const MAIL_IN = /^Message from the session "([^"]*)" \((?:on another machine, )?sent through Switchboard[^\n]*\):\n\n([\s\S]*)$/;
+// how a watch wakes the session (watches.fire): shown as the watch's own card, folded, not as something you typed
+const WATCH_IN = /^Switchboard watch "([^"]*)" fired: ([^\n]*?)\.?\n\n([\s\S]*)$/;
 // Claude Code tells the session a background task ended with a "user" message holding <task-notification>: it's
 // Claude Code talking, not the user, so it shows as a step on Claude's side ("Background command … completed")
 const TASK_NOTE = /^\s*<task-notification>[\s\S]*?<summary>([\s\S]*?)<\/summary>[\s\S]*<\/task-notification>\s*$/;
@@ -210,6 +213,8 @@ const userText = (msg: HistoryMessage, t: string): Line => {
   if (peer) return { kind: 'mail', dir: 'in', who: peer[1], text: peer[2] };
   const note = msg.type === 'user' ? TASK_NOTE.exec(t) : null;
   if (note) return { kind: 'tool', text: note[1].trim(), name: 'TaskNotification', id: '', input: {} };
+  const w = msg.type === 'user' ? WATCH_IN.exec(t) : null;
+  if (w) return { kind: 'watch', who: w[1], title: w[2], text: w[3] };
   const m = msg.type === 'user' ? MAIL_IN.exec(t) : null;
   return m ? { kind: 'mail', dir: 'in', who: m[1], text: m[2] } : { kind: 'text', text: t };
 };
