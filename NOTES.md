@@ -1,2 +1,1 @@
-- New in Settings → Notifications: "Only the overseer notifies me". On a machine with an overseer, the other sessions stop sending desktop and phone notifications; the overseer hears about every question and permission request there and tells you when you're needed. A machine with no overseer notifies as usual.
-- When a watch wakes a session and there's nothing new, that check no longer shows up in the chat.
+- An overseer can now tidy up the tree for you: it can remove finished sessions (one or several at once) and bring removed ones back. It won't remove a session that's still working, waiting on you, or has a watch that wakes it, and a removed session's history is kept, so you can still restore it from Removed yourself.
