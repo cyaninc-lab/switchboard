@@ -1,1 +1,6 @@
-- An overseer can now tidy up the tree for you: it can remove finished sessions (one or several at once) and bring removed ones back. It won't remove a session that's still working, waiting on you, or has a watch that wakes it, and a removed session's history is kept, so you can still restore it from Removed yourself.
+- The inbox has a "Delete all" button. It asks once more before it deletes, and empties the inbox on all your machines.
+- Sessions that message each other no longer talk past each other. If the other session has already written something the sender hasn't seen, the sender gets that message first, and can then send its own again, change it or drop it.
+- Messages waiting for a busy session now arrive together, oldest first, each with the time it was sent. A message written before its author had seen yours says so.
+- Waiting messages are no longer lost when a session is interrupted, stopped or restarted. After you interrupt or stop a session, they don't start it again: they arrive with its next turn. If a message can't be delivered, its sender is told.
+- Messages waiting at the moment you install this update are still lost, so install it while your sessions are idle.
+- To go back, install 0.1.53 from the releases page. Your sessions are kept.
