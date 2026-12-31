@@ -68,15 +68,18 @@ async def entries(peer):
         return None
 
 
-async def send(peer, entry_id, text, sender):
-    """Deliver to a session there; `sender` is "session@machine", what the reply is addressed to. Returns an error or None."""
+async def send(peer, entry_id, text, sender, from_id=None, unseen_ago=None):
+    """Deliver to a session there; `sender` is "session@machine", what the reply is addressed to; from_id its entry id here;
+    unseen_ago: seconds since that session wrote something the sender hadn't seen. Returns (error or None, waiting: it's busy
+    and gets it later; None from an older Switchboard)."""
     try:
         async with aiohttp.ClientSession(timeout=TIMEOUT) as s:
-            async with s.post(f"{peer['url']}/v1/entries/{entry_id}/send", json={"text": text, "from": sender},
+            async with s.post(f"{peer['url']}/v1/entries/{entry_id}/send", json={"text": text, "from": sender, "from_id": from_id, "unseen_ago": unseen_ago},
                               headers={"Authorization": f"Bearer {peer['token']}"}) as r:
-                return None if r.status == 200 else ((await r.json(content_type=None)) or {}).get("code") or f"HTTP {r.status}"
+                d = await r.json(content_type=None) or {}
+                return (None, d.get("waiting")) if r.status == 200 else (d.get("code") or f"HTTP {r.status}", None)
     except Exception as e:
-        return f"can't reach it ({type(e).__name__})"
+        return f"can't reach it ({type(e).__name__})", None
 
 
 async def oversee(peer, args, by, wait=8):

@@ -99,8 +99,13 @@ Every subscribed client receives every event, so several clients stay live on on
   a stopped entry is resumed on the next `send` or watch.
 - Every session the daemon opens gets an in-process MCP server `switchboard` with two tools, allowed without asking:
   `sessions` (the other tree entries on this machine and their state) and `message_session(session, text)`
-  (by entry name or id). The message is sent to the target as a prompt (announced to clients like a watch's), resuming it if stopped
-  and queued if it's working. Targets open in a terminal outside the daemon are refused (Claude Code's SendMessage reaches those).
+  (by entry name or id). The message is sent to the target as a prompt (announced to clients like a watch's), resuming it if stopped.
+  If it's working the message waits in the store (table `mail`) and the tool says "Waiting": everything waiting goes as one prompt when
+  the turn ends, oldest first, each with its sender, time and, when it was written before its author saw one from the recipient, a late
+  mark. Waiting messages outlast an interrupt or stop by the user (then they go with the session's next turn) and a daemon restart
+  (delivered within 30 s); if the session is removed or won't start, the sender gets a NOT DELIVERED notice. If the target wrote to the
+  sender and it hasn't seen that yet, nothing is sent: the tool returns that message instead (`anyway: true` skips the check). Between
+  machines: `POST /v1/entries/{id}/send` with `{text, from, from_id?, unseen_ago?}` answers `{sent, waiting}`. Targets open in a terminal outside the daemon are refused (Claude Code's SendMessage reaches those).
 - Spawned sessions get a clean environment (no inherited `CLAUDE*` vars) plus the entry's
   account token (`CLAUDE_CODE_OAUTH_TOKEN`) when it isn't the machine default.
 - Sessions load the user's own settings (`setting_sources` default), so their permission rules apply.

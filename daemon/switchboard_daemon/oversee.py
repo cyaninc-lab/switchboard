@@ -5,8 +5,9 @@ One tool (`oversee`), one function (`act`) that runs on the machine the target s
 overseer's daemon hands the same arguments to that machine's POST /v1/oversee. Only the overseer is gated (the tool
 exists only in sessions marked overseer); any client of a daemon could already do all of this from the app.
 """
-import asyncio, json, os, uuid
+import asyncio, json, os, time, uuid
 
+from . import mail
 from .logs import log
 
 READ_DEFAULT, READ_MAX = 20, 200  # messages read_session returns
@@ -85,18 +86,23 @@ async def act(runner, args, by, me=None):
         if e["session_id"] in runner.elsewhere():
             return f'"{e["name"]}" is open in a terminal outside Switchboard, so Switchboard can\'t reach it.', True
         fut = asyncio.get_running_loop().create_future()
-        await runner.send(e, f'Message from the overseer session "{by}" (sent through Switchboard; it is waiting for your reply, '
-                             f'which is what you say at the end of this turn):\n\n{text}', origin={"from": by, "reply": fut})
+        ago = (runner._ask_marks(me, e["id"]) if me else args).get("unseen_ago")
+        late = f"; written before they had seen your {mail.clock(time.time() - ago)} message" if isinstance(ago, (int, float)) else ""
+        await runner.send(e, f'Message from the overseer session "{by}" (sent through Switchboard at {mail.clock(time.time())}{late}; it is waiting '
+                             f'for your reply, which is what you say at the end of this turn):\n\n{text}',
+                          origin={"from": by, "from_id": me or args.get("from_id"), "text": text, "reply": fut})
         try:
             reply = await asyncio.wait_for(asyncio.shield(fut), ASK_WAIT)
         except asyncio.TimeoutError:
             return f'"{e["name"]}" hasn\'t finished after {ASK_WAIT // 60} minutes; read it later to see its reply.', False
+        if isinstance(reply, mail.Undelivered):
+            return f'"{e["name"]}" didn\'t reply. {reply}', True
         return f'"{e["name"]}" replied:\n\n{reply or "(no reply text)"}', False
     if op == "interrupt":
         await runner.interrupt(e["id"])
         return f'Interrupted "{e["name"]}".', False
     if op == "stop":
-        await runner.stop(e["id"])
+        await runner.stop(e["id"], hold=True)
         return f'Stopped "{e["name"]}" (a message resumes it).', False
     if op == "remove":  # off the tree, as the app's Remove: the transcript stays, the Removed list restores it
         if runner.state(e["id"]) in ("working", "waiting"):
@@ -104,7 +110,7 @@ async def act(runner, args, by, me=None):
         ws = [w["name"] for w in store.watches() if w.get("entry_id") == e["id"] and w.get("enabled")]
         if ws:
             return f'"{e["name"]}" has watches that wake it ({", ".join(ws)}): the user should remove or move them first.', True
-        await runner.stop(e["id"])
+        await runner.stop(e["id"], hold=True)
         store.remove_entry(e["id"])
         log.info("overseer %s removed %s from the tree", by, e["name"])
         return f'Removed "{e["name"]}" from the tree (its transcript is kept: the user can bring it back from Removed in the app).', False

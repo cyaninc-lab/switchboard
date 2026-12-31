@@ -326,7 +326,7 @@ async def remove_entry(request):
         raise web.HTTPNotFound()  # already off the tree (Delete for good still works from the Removed list)
     if forever and e["session_id"] in await _live(request):
         raise web.HTTPConflict(text=json.dumps({"code": "open_elsewhere"}), content_type="application/json")
-    await request.app[RUNNER].stop(eid)
+    await request.app[RUNNER].stop(eid, hold=True)
     await request.app[TTYS].close(eid)  # its real terminal here, if open
     if forever:
         try:
@@ -637,10 +637,14 @@ async def send_message(request):
     sender = b.get("from")
     if isinstance(sender, str) and sender.strip():  # a session on another of the user's machines (cross-machine messages)
         sender = sender.strip()[:200]
-        await request.app[RUNNER].send(entry, f'Message from the session "{sender}" (on another machine, sent through Switchboard; '
-                                              f'to answer, use the switchboard message_session tool with session "{sender}"):\n\n{b["text"]}',
-                                       origin={"from": sender})
-        return web.json_response({"sent": True})
+        ago, sid = b.get("unseen_ago"), b.get("from_id")
+        try:
+            sent = await request.app[RUNNER].post(entry, sender, b["text"], sid[:100] if isinstance(sid, str) else None, remote=True,
+                                                  late=time.time() - ago if isinstance(ago, (int, float)) else None)
+        except Exception as e:
+            log.warning("message from %s couldn't be delivered: %s", sender, e)
+            raise web.HTTPBadGateway(text=json.dumps({"code": "not_delivered"}), content_type="application/json")
+        return web.json_response({"sent": True, "waiting": not sent})
     if not b.get("wait"):
         await request.app[RUNNER].send(entry, b["text"])
         return web.json_response({"sent": True})
@@ -925,7 +929,7 @@ async def ws_handler(request):
                     if not entry:
                         raise LookupError("no_such_entry")
                 if t == "terminal_open":
-                    await runner.stop(eid)  # one writer per session: chat closes while the TUI has it
+                    await runner.stop(eid, hold=True)  # one writer per session: chat closes while the TUI has it
                     info = await _off(session_info, entry["session_id"])
                     argv = [runner.cli_path or "claude", "--resume" if info else "--session-id", entry["session_id"]]
                     if os.environ.get("SWITCHBOARD_MODEL"):
@@ -962,7 +966,7 @@ async def ws_handler(request):
                 elif t == "interrupt":
                     await runner.interrupt(eid)
                 elif t == "stop":
-                    await runner.stop(eid)
+                    await runner.stop(eid, hold=True)
                 elif t == "stop_task":
                     await runner.stop_task(eid, m.get("task_id"))
                 elif t == "btw":

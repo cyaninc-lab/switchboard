@@ -3,9 +3,9 @@
 Events (docs/protocol.md): state, delta, message, permission_request, permission_resolved, error.
 """
 import functools, subprocess
-import asyncio, dataclasses, difflib, json, os, shutil, sys, time, uuid
+import asyncio, collections, dataclasses, difflib, json, os, shutil, sys, time, uuid
 from .logs import log, scrub
-from . import patches, peers
+from . import mail, patches, peers
 from .push import OVERSEER_ONLY
 
 # one message from Claude Code (a Read of a big screenshot is one line of base64); the SDK's 1 MB default kills the session
@@ -178,6 +178,7 @@ class Live:
     auto_turn: bool = False  # this turn is Switchboard's own (an idle compaction): no "finished" notification
     compacted_at: float = 0.0  # when it was last compacted for being idle
     sent: list = dataclasses.field(default_factory=list)  # (text, uuid) of messages handed to the CLI mid-turn: what withdraw() cancels
+    shown: list = dataclasses.field(default_factory=list)  # (tool result text, mail ids): messages message_session showed instead of sending
     withdrawn: int = 0  # withdrawn messages whose dequeue hasn't shown up in the transcript yet
 
 
@@ -209,6 +210,8 @@ class Runner:
         self.side: dict[str, Side] = {}  # entry id -> its open /btw side chat
         self.elsewhere = lambda: set()  # {session id} a process outside this daemon holds (set by the app)
         self.last_call: dict[str, float] = {}  # entry id -> when it last rang the user
+        self.opening = collections.defaultdict(asyncio.Lock)  # entry id -> one start at a time (two would be two writers)
+        self.mail_fails: dict[str, int] = {}  # entry id -> times in a row its waiting messages couldn't be delivered
         self.machine = "this machine"  # its name in clients (set by the app): how other machines address its sessions
         self.inbox_sent: dict[str, list[float]] = {}  # entry id -> when it left inbox notes (a few an hour)
         self.watches = None  # the scheduler (set by it): next run times, rescheduling after an agent's edit
@@ -362,9 +365,12 @@ class Runner:
 
     # ---- lifecycle ----
     async def _open(self, entry):
-        lv = self.live.get(entry["id"])
-        if lv:
+        if lv := self.live.get(entry["id"]):
             return lv
+        async with self.opening[entry["id"]]:
+            return self.live.get(entry["id"]) or await self._start(entry)
+
+    async def _start(self, entry):
         info = self.sdk.get_session_info(entry["session_id"])
         if info is None and not entry.get("cwd"):
             raise LookupError("no_such_session")
@@ -483,8 +489,18 @@ class Runner:
                 hit, why = pick(es, name, f" on {p['name']}")
                 if not hit:
                     return say(why, True)
-                err = await peers.send(p, hit["id"], text, f'{me["name"]}@{self.machine}')
-                return say(f'Couldn\'t deliver to "{want}": {err}', True) if err else say(f'Delivered to "{hit["name"]}" on {p["name"]}.')
+                unseen, asks = self.unseen(entry_id, hit["id"], f'{hit["name"]}@{p["name"]}')
+                if (unseen or asks) and not args.get("anyway"):
+                    return say(self._show(entry_id, hit["name"], unseen, asks))
+                err, waiting = await peers.send(p, hit["id"], text, f'{me["name"]}@{self.machine}', entry_id,
+                                                time.time() - unseen[-1]["sent"] if unseen else None)
+                if err:
+                    return say(f'Couldn\'t deliver to "{want}": {err}', True)
+                self.store.late_mail([m["id"] for m in unseen])
+                if waiting is None:  # an older Switchboard there doesn't say
+                    waiting = hit.get("state") in ("working", "waiting")
+                return say(f'Waiting: "{hit["name"]}" on {p["name"]} is busy; it gets the message when its turn ends.' if waiting
+                           else f'Delivered to "{hit["name"]}" on {p["name"]}.')
             local = await self._local(None)
             hit, why = pick(local, want)
             if not hit:
@@ -501,14 +517,18 @@ class Runner:
                 return say("The message is empty.", True)
             if to["session_id"] in self.elsewhere():
                 return say(f'"{to["name"]}" is open in a terminal outside Switchboard, so Switchboard can\'t message it; use SendMessage to reach it there.', True)
+            unseen, asks = self.unseen(entry_id, to["id"])
+            if (unseen or asks) and not args.get("anyway"):
+                return say(self._show(entry_id, to["name"], unseen, asks))
             was = self.state(to["id"])
-            prompt = (f'Message from the session "{me["name"]}" (sent through Switchboard; to answer, use the switchboard '
-                      f'message_session tool with session "{me["name"]}"):\n\n{text}')
             try:
-                await self.send(to, prompt, origin={"from": me["name"]})
+                sent = await self.post(to, me["name"], text, from_id=entry_id, late=unseen[-1]["sent"] if unseen else None)
             except Exception as e:
                 return say(f'Couldn\'t deliver to "{to["name"]}": {e}', True)
-            return say(f'Delivered to "{to["name"]}"' + {None: " (it was stopped and is resuming now).", "working": " (it's busy; it gets the message when its turn ends)."}.get(was, "."))
+            self.store.late_mail([m["id"] for m in unseen])
+            if not sent:
+                return say(f'Waiting: "{to["name"]}" is busy; it gets the message when its turn ends.')
+            return say(f'Delivered to "{to["name"]}"' + (" (it was stopped and is resuming now)." if was is None else "."))
 
         async def call(args):
             text = str(args.get("message", "")).strip()
@@ -659,7 +679,9 @@ class Runner:
                 p = await peers.find(self.store, machine)
                 if not p:
                     return say(f'No machine called "{machine}" (the sessions tool lists them).', True)
-                text, err = await peers.oversee(p, {**args, "session": name}, f'{me.get("name")}@{self.machine}',
+                if args.get("action") == "ask":
+                    args = {**args, **self._ask_marks(entry_id, None, f"{name}@{p['name']}")}
+                text, err = await peers.oversee(p, {**args, "session": name, "from_id": entry_id}, f'{me.get("name")}@{self.machine}',
                                                 wait=ov.ASK_WAIT + 30 if args.get("action") == "ask" else 30)
                 return say(text, err)
             text, err = await ov.act(self, {**args, "session": name}, me.get("name") or "an overseer", me=entry_id)
@@ -697,8 +719,12 @@ class Runner:
             sdk.tool("message_session", "Send a message to another Switchboard session: its name from the sessions tool, Claude "
                      "Code's name for it, its project or its id, any capitalisation (name@machine for one on another machine). "
                      "If nothing matches, it says the closest names. "
-                     "A stopped session is resumed to receive it. It arrives as a new prompt; the reply comes back the same way only "
-                     "if that session chooses to answer.", {"session": str, "text": str})(message),
+                     "A stopped session is resumed to receive it; a busy one gets it when its turn ends (the result says Waiting). "
+                     "It arrives as a new prompt; the reply comes back the same way only if that session chooses to answer. "
+                     "If that session wrote to you and you haven't seen it yet, nothing is sent: you get its message instead, so you "
+                     "can send yours again, change it or drop it (anyway: true skips this check).",
+                     {"type": "object", "properties": {"session": {"type": "string"}, "text": {"type": "string"}, "anyway": {"type": "boolean"}},
+                      "required": ["session", "text"]})(message),
             sdk.tool("inbox", "Leave the user a note in their Switchboard inbox: their phone gets a notification, and tapping it opens "
                      "this session. For something they should see when they look, not now: a finished report, a result while they're away, "
                      f"something to decide later. title: one line; body: the details (markdown). At most {AGENT_INBOX} an hour; for something "
@@ -756,9 +782,13 @@ class Runner:
                 await self.broadcast({"type": "unread", "entry": entry["id"], "items": [], "dropped": []})
             return
         if lv.working:  # a watch's or another session's message waits for its own turn: its reply is that turn's text
-            lv.queue.append((entry, text, images, origin))
+            lv.queue.append((entry, text, images, {**origin, "at": time.time()} if origin else None))
             await self.broadcast({"type": "queued", "entry": entry["id"], "count": len(lv.queue)})
             return
+        await self._begin(lv, entry, text, images, origin)
+
+    async def _begin(self, lv, entry, text, images, origin):
+        """Start a turn (nothing awaited between the caller's `working` check and setting it here)."""
         lv.working, lv.said, lv.interrupted, lv.last_active = True, False, False, time.time()
         lv.origin, lv.turn_text = origin, []
         await self._emit_state(entry["id"])
@@ -766,6 +796,135 @@ class Runner:
             await self.broadcast({"type": "message", "entry": entry["id"], "message": {
                 "type": "user", "uuid": uuid.uuid4().hex, "message": {"role": "user", "content": text}}})
         await self._query(lv, text, images)
+
+    # ---- messages between sessions (mail.py: how they read; the store keeps them until they're delivered) ----
+    async def post(self, to, sender, text, from_id=None, remote=False, late=None):
+        """A message from another session. True: delivered (with anything else that waited); False: it waits (the session is
+        busy, or, from another machine, is starting: that machine only waits a few seconds for our answer)."""
+        mid = self.store.add_mail(to["id"], sender, text, from_id, remote, late)
+        if remote and to["id"] not in self.live:
+            asyncio.get_running_loop().create_task(self._deliver_soon(to["id"]))
+            return True  # on its way; if it can't start, the sender hears of it (deliver_waiting)
+        try:
+            return await self._deliver(to["id"])
+        except Exception:
+            self.store.drop_mail([mid])  # the sender is told right now
+            raise
+
+    async def _deliver(self, entry_id):
+        """Everything waiting for a session, as one turn. False when it's busy (its turn's end delivers)."""
+        entry = self.store.entry(entry_id)
+        if not entry or entry["removed"] or not self.store.mail(entry_id):
+            return False
+        lv = await self._open(entry)
+        ms = self.store.mail(entry_id)
+        if lv.working or not ms:
+            return not ms  # gone: a delivery at the same moment took it along
+        try:
+            await self._begin(lv, entry, mail.prompt(self._addressed(ms)), [], {"from": ms[-1]["sender"]})
+        except Exception:
+            lv.working = False
+            raise
+        self.store.drop_mail([m["id"] for m in ms])
+        self.mail_fails.pop(entry_id, None)
+        return True
+
+    async def _deliver_soon(self, entry_id):
+        try:
+            await self._deliver(entry_id)
+        except Exception as e:
+            log.warning("messages for entry %s couldn't be delivered: %s", entry_id, e)
+            self.mail_fails[entry_id] = 99 if isinstance(e, LookupError) else self.mail_fails.get(entry_id, 0) + 1  # LookupError: its session or account is gone
+            await self._emit_state(entry_id)
+
+    def _addressed(self, ms):
+        """Mail rows with their sender's name as it is now (a session here may have been renamed) and an address that reaches it."""
+        names = {e["id"]: e["name"] for e in self.store.entries()}
+        out = []
+        for m in ms:
+            who = m["sender"] if m["remote"] else names.get(m["from_id"], m["sender"])
+            twice = not m["remote"] and sum(n.lower() == who.lower() for n in names.values()) > 1
+            out.append({**m, "sender": who, "reply_to": m["from_id"] if twice else who})
+        return out
+
+    def unseen(self, entry_id, other_id, address=None):
+        """What session `other_id` wrote to this one that it hasn't seen: (mail rows, texts of asks waiting for its reply).
+        By entry id, so a rename or two of the same name don't matter; by address when an older Switchboard sent no id."""
+        theirs = lambda i, who: i == other_id if i and other_id else bool(address) and str(who).lower() == address.lower()
+        lv = self.live.get(entry_id)
+        asks = [o for _, _, _, o in lv.queue if o and o.get("reply") and theirs(o.get("from_id"), o.get("from"))] if lv else []
+        return ([m for m in self.store.mail(entry_id) if not m["bounce"] and theirs(m["from_id"], m["sender"])],
+                [o for o in asks if not o.get("shown")])
+
+    def _ask_marks(self, entry_id, other_id, address=None):
+        """An overseer asks a session that wrote to it meanwhile: each side's message was written before seeing the other's."""
+        ms, _ = self.unseen(entry_id, other_id, address)
+        self.store.late_mail([m["id"] for m in ms])
+        return {"unseen_ago": time.time() - ms[-1]["sent"]} if ms else {}
+
+    def _show(self, entry_id, name, ms, asks):
+        text = mail.held(name, self._addressed(ms), [o["text"] for o in asks])
+        for o in asks:
+            o["shown"] = True  # it stays queued (its reply is that turn's text), so it holds a message back only once
+        if (lv := self.live.get(entry_id)) and ms:
+            lv.shown.append((text, [m["id"] for m in ms]))  # off the queue once this result is in the conversation (_saw)
+        return text
+
+    def _saw(self, lv, m):
+        """A tool result reached the conversation: messages it showed are delivered now. Not a subagent's: the session itself
+        hasn't read that. One that never gets here (interrupted, stopped) is simply delivered later."""
+        if not lv.shown or type(m).__name__ != "UserMessage" or getattr(m, "parent_tool_use_id", None) or isinstance(m.content, str):
+            return
+        for b in m.content:
+            c = getattr(b, "content", None)
+            t = "".join(x.get("text", "") for x in c if isinstance(x, dict)) if isinstance(c, list) else c
+            for s in [s for s in lv.shown if s[0] == t]:
+                self.store.drop_mail(s[1])
+                lv.shown.remove(s)
+
+    async def deliver_waiting(self):
+        """What no turn's end will deliver: messages left by a daemon restart, a crash or a session that was open in a terminal.
+        For a session that's gone, or that failed to start a few times, the sender is told."""
+        elsewhere = None
+        for eid in dict.fromkeys(m["to_entry"] for m in self.store.mail()):
+            entry, lv, ms = self.store.entry(eid), self.live.get(eid), self.store.mail(eid)
+            if not entry or entry["removed"]:
+                await self._bounce(ms, (entry or {}).get("name"), "that session was removed")
+            elif self.mail_fails.get(eid, 0) >= 5:
+                self.mail_fails.pop(eid)
+                await self._bounce(ms, entry["name"], "that session couldn't be started")
+            elif (lv and lv.working) or all(m["held"] for m in ms):
+                continue
+            else:
+                elsewhere = self.elsewhere() if elsewhere is None else elsewhere
+                if entry["session_id"] not in elsewhere:
+                    await self._deliver_soon(eid)
+
+    async def _bounce(self, ms, name, why):
+        self.store.drop_mail([m["id"] for m in ms])
+        for m in ms:
+            if m["bounce"]:
+                continue  # a notice like this one: nobody to tell
+            text = (f'NOT DELIVERED: your message to "{name or "a session"}" (sent {mail.clock(m["sent"])}), because {why}. '
+                    f'It said:\n\n{m["text"]}')
+            log.info("message from %s to %s not delivered: %s", m["sender"], name, why)
+            err = "it's gone too"
+            if m["remote"]:
+                p = await peers.find(self.store, m["sender"].rpartition("@")[2])
+                if p and m["from_id"]:
+                    err, _ = await peers.send(p, m["from_id"], text, f"Switchboard@{self.machine}")
+            elif (to := self.store.entry(m["from_id"] or "")) and not to["removed"]:
+                self.store.add_mail(to["id"], "Switchboard", text, bounce=True)
+                err = None
+            if err:  # the sender can't be told: the user is
+                item = self.store.add_inbox("Switchboard", f'A message from "{m["sender"]}" was not delivered', text[:8000])
+                await self.broadcast({"type": "inbox", "item": item})
+
+    def _give_up(self, lv, why, running=False):
+        """Asks and calls that won't get their turn (or, running, won't finish it): whoever waits for the reply is told now."""
+        for o in [o for _, _, _, o in lv.queue] + ([lv.origin] if running else []):
+            if (fut := (o or {}).get("reply")) and not fut.done():
+                fut.set_result(mail.Undelivered(why))
 
     async def _query(self, lv, text, images, uid=None):
         if images or uid:  # a uuid lets withdraw() cancel it while it waits in the CLI's queue
@@ -807,6 +966,7 @@ class Runner:
                     if type(m).__name__ == "AssistantMessage" and getattr(m, "usage", None) and not getattr(m, "parent_tool_use_id", None):
                         lv.last_usage = m.usage
                     lv.said |= h["type"] == "assistant"
+                    self._saw(lv, m)
                     if h["type"] == "assistant":
                         lv.turn_text += [b["text"] for b in h["message"]["content"] if isinstance(b, dict) and b.get("type") == "text"]
                     await self.broadcast({"type": "message", "entry": lv.entry_id, "message": h})
@@ -869,7 +1029,18 @@ class Runner:
                 await self.on_turn_end(lv.entry_id, "\n\n".join(lv.turn_text).strip(), origin)
             except Exception:
                 log.exception("delivering a watch reply failed")
-        if lv.restart and not lv.queue:
+        lv.shown.clear()
+        ms = self.store.mail(lv.entry_id)
+        if lv.interrupted and all(m["held"] for m in ms):
+            ms = []  # the user stopped it: they go with its next turn
+        first = lv.queue[0][3] if lv.queue else None
+        if ms and self.live.get(lv.entry_id) is lv and (not lv.queue or (first and ms[0]["sent"] < first["at"])):  # oldest first; what you typed goes before
+            async def go():
+                if lv.restart and not lv.queue:
+                    await self.stop(lv.entry_id)
+                await self._deliver_soon(lv.entry_id)
+            asyncio.get_running_loop().create_task(go())
+        elif lv.restart and not lv.queue:
             asyncio.get_running_loop().create_task(self.stop(lv.entry_id))
         elif lv.queue and self.live.get(lv.entry_id) is lv:
             entry, text, images, origin = lv.queue.pop(0)
@@ -1017,7 +1188,10 @@ class Runner:
 
     async def interrupt(self, entry_id, keep_queue=False):
         lv = self.live.get(entry_id)
+        if lv and lv.working and not keep_queue:
+            self.store.hold_mail(entry_id)
         if lv and not keep_queue and lv.queue:
+            self._give_up(lv, "It was interrupted before it got to this message.")
             lv.queue.clear()  # interrupting drops what was queued behind the current turn, as in Claude Code
             await self.broadcast({"type": "queued", "entry": entry_id, "count": 0, "dropped": True})  # clients put it back in the box
         if lv and lv.working:
@@ -1107,13 +1281,17 @@ class Runner:
             raise LookupError("no_such_task")
         await lv.client.stop_task(task_id)  # Claude Code reports it ended with a task_updated
 
-    async def stop(self, entry_id):
+    async def stop(self, entry_id, hold=False):
+        """Close it. hold: the user (or an overseer) asked, so messages waiting for it don't start it again by themselves."""
+        if hold:
+            self.store.hold_mail(entry_id)
         lv = self.live.pop(entry_id, None)
         if not lv:
             return
         if lv.tasks:  # its tasks ended with the process
             await self.broadcast({"type": "tasks", "entry": entry_id, "tasks": []})
         log.info("session for entry %s closed", entry_id)
+        self._give_up(lv, "It was stopped before it answered this message.", running=True)
         for fut in lv.pending.values():
             if not fut.done():
                 fut.set_result({"allow": False, "message": "Session stopped", "remember": None, "answers": None, "response": None})
@@ -1150,6 +1328,10 @@ class Runner:
                 await self.reap_idle()
             except Exception:
                 log.exception("idle close")
+            try:
+                await self.deliver_waiting()
+            except Exception:
+                log.exception("waiting messages")
 
     # ---- /btw side chats ----
     async def btw(self, entry_id, text):
