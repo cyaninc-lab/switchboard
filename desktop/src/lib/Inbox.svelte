@@ -4,10 +4,16 @@
   import { md } from './markdown';
 
   type Item = InboxItem & { machine: string; url: string };
-  let { items, onOpen, onRead, onDelete, onReadAll, onClose }: {
-    items: Item[]; onOpen: (i: Item) => void; onRead: (i: Item) => void; onDelete: (i: Item) => void; onReadAll: () => void; onClose: () => void;
+  let { items, onOpen, onRead, onDelete, onReadAll, onDeleteAll, onClose }: {
+    items: Item[]; onOpen: (i: Item) => void; onRead: (i: Item) => void; onDelete: (i: Item) => void; onReadAll: () => void; onDeleteAll: () => void; onClose: () => void;
   } = $props();
   let unread = $derived(items.filter((i) => !i.read).length);
+  let sure = $state(false);  // Delete all asks once more, in place; it forgets after a few seconds
+  function clear() {
+    if (sure) { sure = false; onDeleteAll(); return; }
+    sure = true;
+    setTimeout(() => (sure = false), 4000);
+  }
   const when = (s: number) => {
     const d = (Date.now() / 1000 - s);
     return d < 60 ? 'now' : d < 3600 ? `${Math.round(d / 60)}m` : d < 86400 ? `${Math.round(d / 3600)}h` : `${Math.round(d / 86400)}d`;
@@ -17,9 +23,10 @@
 <aside class="inbox" aria-label="Inbox">
   <div class="head">
     <b>Inbox</b>
-    {#if unread}<span class="badge">{unread} new</span>{/if}
+    {#if unread}<span class="badge" title="{unread} new">{unread}</span>{/if}
     <span class="grow"></span>
     {#if unread}<button class="tiny" onclick={onReadAll}>Mark all read</button>{/if}
+    {#if items.length}<button class="tiny" class:sure title="Delete everything here (from every machine and device)" onclick={clear}>{sure ? `Delete all ${items.length}?` : 'Delete all'}</button>{/if}
     <button class="tiny" aria-label="Close inbox" onclick={onClose}>×</button>
   </div>
   <div class="list">
@@ -61,6 +68,7 @@
   .body :global(pre) { white-space: pre-wrap; font-size: 11px; background: var(--mantle); padding: 6px 8px; border-radius: 6px; margin: 4px 0; }
   .body :global(p) { margin: 0 0 4px; }
   .actions { display: flex; gap: 6px; margin-top: 4px; }
-  .tiny { background: none; border: 1px solid var(--s1); color: var(--sub0); border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+  .tiny { background: none; border: 1px solid var(--s1); color: var(--sub0); border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+  .sure { border-color: var(--red); color: var(--red); }
   .muted { color: var(--o2); } .small { font-size: 11px; }
 </style>

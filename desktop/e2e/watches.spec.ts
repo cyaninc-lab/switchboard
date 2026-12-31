@@ -108,5 +108,12 @@ test('watches: notify and wake-an-agent both land in the inbox', async ({ page }
   for (const name of ['Disk check', 'Morning check', 'Chat relay']) await dlg.getByRole('button', { name: `Delete ${name}` }).click();
   await expect(dlg.getByText('No watches on demo yet.')).toBeVisible();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
+  // delete all: asks once more, then empties it
+  await inbox.getByRole('button', { name: 'Delete all' }).click();
+  await expect(inbox.getByRole('article', { name: /Chat relay/ })).toBeVisible();
+  await page.screenshot({ path: 'e2e/.results/inbox-delete-all.png' });
+  await inbox.getByRole('button', { name: /^Delete all \d+\?$/ }).click();
+  await expect(inbox.getByRole('article')).toHaveCount(0);
+  await expect(inbox.getByRole('button', { name: /Delete all/ })).toHaveCount(0);
   await page.locator('nav .entry.sel').click({ button: 'right' }); await page.getByRole('menuitem', { name: 'Remove from tree' }).click();
 });

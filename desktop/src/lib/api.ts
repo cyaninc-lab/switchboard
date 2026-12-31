@@ -112,6 +112,15 @@ export const withdraw = (m: Machine, id: string, text: string) =>  // take back 
 export const testWatch = (m: Machine, id: string) => call<{ fired: boolean }>(m, `/v1/watches/${id}/test`, { method: 'POST' });
 export const inbox = (m: Machine) => call<{ items: InboxItem[] }>(m, '/v1/inbox').then((d) => d.items);
 export const deleteInboxItem = (m: Machine, id: number) => call<void>(m, `/v1/inbox/${id}`, { method: 'DELETE' });
+/** Every item up to the newest one shown (one that came in meanwhile stays). A machine on an older Switchboard: one by one. */
+export async function clearInbox(m: Machine, items: InboxItem[]) {
+  if (!items.length) return;
+  try { await call<void>(m, `/v1/inbox?upto=${Math.max(...items.map((i) => i.id))}`, { method: 'DELETE' }); }
+  catch (e) {
+    if (!/^40[45]\b/.test((e as Error).message)) throw e;
+    for (const i of items) await deleteInboxItem(m, i.id).catch(() => {});
+  }
+}
 export const markRead = (m: Machine, id?: number) => call<void>(m, id === undefined ? '/v1/inbox/read' : `/v1/inbox/${id}/read`, { method: 'POST' });
 
 export type Account = { name: string; kind: 'oauth' | 'api_key'; created: number };
@@ -354,7 +363,7 @@ export type LiveEvent =
   | { type: 'plan'; account: string; plan: Plan }
   | { type: 'inbox'; item: InboxItem }
   | { type: 'inbox_read'; id: number | null }
-  | { type: 'inbox_removed'; id: number }
+  | { type: 'inbox_removed'; id: number | null }
   | { type: 'settings' }
   | { type: 'relay' }
   | { type: 'ack'; ref: string }

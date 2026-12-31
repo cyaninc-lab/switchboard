@@ -447,6 +447,17 @@ async def delete_inbox(request):
     return web.Response(status=204)
 
 
+async def clear_inbox(request):
+    """?upto=<id>: every item up to that one (the newest the client showed)."""
+    try:
+        upto = int(request.query["upto"])
+    except (KeyError, ValueError):
+        raise web.HTTPBadRequest(text=json.dumps({"code": "bad_upto"}), content_type="application/json")
+    if request.app[STORE].clear_inbox(upto):
+        await _broadcast(request.app, {"type": "inbox_removed", "id": None})  # every device reads its list again
+    return web.Response(status=204)
+
+
 async def read_inbox(request):
     iid = request.match_info.get("id")
     request.app[STORE].mark_read(int(iid) if iid else None)
@@ -1112,7 +1123,7 @@ def make_app(store: Store, name=None):
         web.post("/v1/peer_token", peer_token), web.get("/v1/peers", get_peers), web.put("/v1/peers", set_peers),
         web.get("/v1/watches", list_watches), web.post("/v1/watches", add_watch), web.patch("/v1/watches/{id}", update_watch),
         web.delete("/v1/watches/{id}", remove_watch), web.post("/v1/watches/{id}/test", test_watch), web.post("/v1/watches/{id}/event", watch_event),
-        web.get("/v1/inbox", list_inbox), web.post("/v1/inbox/read", read_inbox), web.post("/v1/inbox/{id}/read", read_inbox), web.delete("/v1/inbox/{id}", delete_inbox),
+        web.get("/v1/inbox", list_inbox), web.delete("/v1/inbox", clear_inbox), web.post("/v1/inbox/read", read_inbox), web.post("/v1/inbox/{id}/read", read_inbox), web.delete("/v1/inbox/{id}", delete_inbox),
         web.get("/v1/accounts", list_accounts), web.post("/v1/accounts", add_account), web.delete("/v1/accounts/{name}", remove_account),
     ])
     app.router.add_get("/{tail:(?!v1/).*}", webui.handler(webui.find()))  # the web app, last: the API routes come first

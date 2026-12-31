@@ -57,6 +57,12 @@ def test_command_watch_change_and_failure(tmp_path, monkeypatch):
         # read state
         assert (await client.post("/v1/inbox/read", headers=h)).status == 204
         assert all(i["read"] for i in (await (await client.get("/v1/inbox", headers=h)).json())["items"])
+        # delete all: what the user saw, not what came in since
+        seen = store.inbox()[0]["id"]
+        store.add_inbox("late", "just in", "")
+        assert (await client.delete("/v1/inbox", headers=h)).status == 400
+        assert (await client.delete(f"/v1/inbox?upto={seen}", headers=h)).status == 204
+        assert [i["title"] for i in store.inbox()] == ["just in"]
         await client.close()
     asyncio.run(t())
 

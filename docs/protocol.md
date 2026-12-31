@@ -47,7 +47,7 @@ Outside `/v1/`, the daemon serves the web app (the same UI as the desktop app, b
 | `POST /v1/entries/{id}/send` | send a message without a WebSocket (notification reply): `{text}`; 400 if blank, 409 while a terminal holds the session. `{text, from: "session@machine"}` (a session on another of the user's machines) arrives prefixed with who sent it and how to answer. `{text, wait: true}` (a call) holds the request until that turn ends and answers `{sent, reply}` with what Claude said (`reply: null` after 10 minutes) |
 | `POST /v1/entries/{id}/upload?name=` | the body is a file's bytes (up to 100 MB; 413 over): saved in the machine's temp folder → `{path}`, which the app puts in the message |
 | `POST /v1/entries/{id}/withdraw` | `{text}` → `{withdrawn}`: take back a message sent mid-turn that Claude hasn't read yet (cancelled in Claude Code's queue by uuid); `false` once it's read, for one with images, or one this daemon didn't send |
-| `GET /v1/inbox` · `POST /v1/inbox/read` · `POST /v1/inbox/{id}/read` · `DELETE /v1/inbox/{id}` | what watches and woken agents have to say (last 500 kept) |
+| `GET /v1/inbox` · `POST /v1/inbox/read` · `POST /v1/inbox/{id}/read` · `DELETE /v1/inbox/{id}` · `DELETE /v1/inbox?upto=<id>` (all up to that one) | what watches and woken agents have to say (last 500 kept) |
 
 ## WebSocket `/v1/ws`
 
@@ -78,7 +78,7 @@ Daemon → client:
 | `message` | `entry, message` (same shape as history; a subagent's messages carry `parent_tool_use_id` = the Agent tool call) |
 | `permission_request` | `request_id, entry, tool, kind (tool, question = AskUserQuestion, plan = ExitPlanMode), input, remember (which 'remember' choices Claude Code offers)` |
 | `permission_resolved` | `request_id, allow, by` (first answer wins; every client is told) |
-| `inbox` / `inbox_read` / `inbox_removed` | a new item / items marked read / an item deleted (`id`) |
+| `inbox` / `inbox_read` / `inbox_removed` | a new item / items marked read / an item deleted (`id`; null: several) |
 | `terminal_opened` / `terminal_closed` | `entry` (the TUI started / exited) |
 | `terminal_output` | `entry, data` |
 | `mode` / `model` / `account` | the new value (after a change) |
