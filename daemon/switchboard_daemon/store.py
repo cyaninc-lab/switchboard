@@ -15,6 +15,9 @@ CREATE TABLE IF NOT EXISTS watches (
 CREATE TABLE IF NOT EXISTS inbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, source TEXT, title TEXT, body TEXT,
   watch_id TEXT, entry_id TEXT, from_agent INTEGER NOT NULL DEFAULT 0, read INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS mail (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, to_entry TEXT NOT NULL, from_id TEXT, sender TEXT NOT NULL, remote INTEGER NOT NULL DEFAULT 0,
+  text TEXT NOT NULL, sent REAL NOT NULL, late REAL, held INTEGER NOT NULL DEFAULT 0, bounce INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS accounts (name TEXT PRIMARY KEY, kind TEXT NOT NULL, secret TEXT NOT NULL, created REAL);
 CREATE TABLE IF NOT EXISTS entries (
@@ -120,6 +123,27 @@ class Store:
     def remove_account(self, name):
         self.db.execute("UPDATE entries SET account = NULL WHERE account = ?", (name,))
         return self.db.execute("DELETE FROM accounts WHERE name = ?", (name,)).rowcount > 0
+
+    # mail: messages between sessions, from when they're sent until the recipient has them
+    def add_mail(self, to_entry, sender, text, from_id=None, remote=False, late=None, bounce=False):
+        return self.db.execute("INSERT INTO mail (to_entry, from_id, sender, remote, text, sent, late, bounce) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                               (to_entry, from_id, sender, int(remote), text, time.time(), late, int(bounce))).lastrowid
+
+    def mail(self, to_entry=None):
+        """What waits for a session (or everything waiting), oldest first."""
+        where, args = (" WHERE to_entry = ?", (to_entry,)) if to_entry else ("", ())
+        return [dict(r) for r in self.db.execute(f"SELECT * FROM mail{where} ORDER BY id", args)]
+
+    def drop_mail(self, ids):
+        self.db.executemany("DELETE FROM mail WHERE id = ?", [(i,) for i in ids])
+
+    def hold_mail(self, to_entry):
+        """The user interrupted or stopped it: what waits doesn't start it again by itself, it goes with its next turn."""
+        self.db.execute("UPDATE mail SET held = 1 WHERE to_entry = ?", (to_entry,))
+
+    def late_mail(self, ids):
+        """The recipient just wrote to these messages' sender, who hadn't seen that when writing them."""
+        self.db.executemany("UPDATE mail SET late = ? WHERE id = ?", [(time.time(), i) for i in ids])
 
     # watches
     WATCH_FIELDS = ("name", "entry_id", "kind", "config", "action", "instructions", "mode", "enabled", "state", "last_fired")

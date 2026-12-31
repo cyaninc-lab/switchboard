@@ -47,4 +47,27 @@ test('messages between sessions show in their own box, in both chats', async ({ 
   await page.getByRole('button', { name: '✉ Agents' }).click();
   await expect(side).toBeVisible();
   await page.screenshot({ path: 'e2e/.results/mail.png' });  // the demo's trigger words (run, plan, slow…) are avoided above
+
+  // two that waited while A was busy come as one prompt: a card each, in order, with the time
+  await tree.getByRole('button', { name: /Mail A/ }).click();
+  await input.fill('please run the checks');
+  await input.press('Enter');
+  const allow = page.getByRole('button', { name: /^Allow/ }).first();
+  await expect(allow).toBeVisible();
+  await tree.getByRole('button', { name: /Mail B/ }).click();
+  for (const words of ['first letter', 'second letter']) {
+    await input.fill(`tell Mail A: ${words}`);
+    await input.press('Enter');
+    await expect(log.getByRole('note', { name: 'To Mail A' }).filter({ hasText: words })).toBeVisible();
+    await expect(log.getByText('Waiting: "Mail A" is busy').last()).toBeVisible();
+  }
+  await tree.getByRole('button', { name: /Mail A/ }).click();
+  await allow.click();
+  const cards = log.getByRole('note', { name: 'From Mail B' });
+  await expect(cards).toHaveCount(2);
+  await expect(cards.nth(0)).toContainText('first letter');
+  await expect(cards.nth(1)).toContainText('second letter');
+  await expect(cards.nth(0)).toContainText(/From Mail B · \d\d:\d\d/);
+  await expect(log.locator('.you', { hasText: 'messages from other sessions' })).toHaveCount(0);
+  await page.screenshot({ path: 'e2e/.results/mail-batch.png' });
 });

@@ -1992,7 +1992,7 @@
                 <details class="summary"><summary>Compacted here: Claude carries on from this summary of the conversation above</summary><div class="md">{@html md(line.text)}</div></details>
               {:else if line.kind === 'mail'}
                 <div class="mail" class:out={line.dir === 'out'} role="note" aria-label="{line.dir === 'out' ? 'To' : 'From'} {line.who}">
-                  <div class="mailhead">✉ <b>{line.dir === 'out' ? 'To' : 'From'} {line.who}</b></div>
+                  <div class="mailhead">✉ <b>{line.dir === 'out' ? 'To' : 'From'} {line.who}</b>{#if line.when}<span class="mailwhen">{` · ${line.when}${line.late ? ` · ${line.late}` : ''}`}</span>{/if}</div>
                   <div class="md">{@html md(line.text)}</div>
                 </div>
               {:else if line.kind === 'watch'}
@@ -2917,7 +2917,7 @@
   .mail { border: 1px solid var(--s1); border-left: 3px solid var(--sky); border-radius: 8px; background: rgba(137, 220, 235, 0.06); padding: 8px 12px; white-space: normal; }
   .mail.out { border-left-color: var(--teal); background: rgba(148, 226, 213, 0.05); }
   .mailhead { font: 12px var(--ui-font, Inter, system-ui, sans-serif); color: var(--sky); margin-bottom: 4px; } .mail.out .mailhead { color: var(--teal); }
-  .mailhead b { font-weight: 600; }
+  .mailhead b { font-weight: 600; } .mailwhen { opacity: .75; }
   .watchcard { border: 1px solid var(--s1); border-left: 3px solid var(--peach); border-radius: 8px; background: rgba(250, 179, 135, 0.05); padding: 6px 12px; }
   .watchcard summary { cursor: pointer; font: 12px var(--ui-font, Inter, system-ui, sans-serif); color: var(--peach); } .watchcard b { font-weight: 600; }
   .watchbody { white-space: pre-wrap; font-size: 12px; color: var(--sub1); margin-top: 6px; max-height: 320px; overflow: auto; }
