@@ -205,6 +205,10 @@ class Store:
     def delete_inbox(self, iid):
         return self.db.execute("DELETE FROM inbox WHERE id = ?", (iid,)).rowcount > 0
 
+    def clear_inbox(self, upto):
+        """Delete all, up to the newest one the user saw: a note that came in meanwhile stays."""
+        return self.db.execute("DELETE FROM inbox WHERE id <= ?", (upto,)).rowcount
+
     def mark_read(self, iid=None):
         if iid is None:
             self.db.execute("UPDATE inbox SET read = 1")

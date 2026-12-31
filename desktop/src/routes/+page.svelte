@@ -135,6 +135,12 @@
     if (m) { await api.deleteInboxItem(m, i.id).catch(() => {}); loadInbox(m); }
   }
   async function readAll() { for (const m of machines) { await api.markRead(m).catch(() => {}); loadInbox(m); } }
+  async function deleteAll() {
+    for (const m of machines) {
+      try { await api.clearInbox(m, inboxBy[m.url] ?? []); } catch { if (inboxBy[m.url]?.length) say(`Couldn't empty the inbox on ${m.name}`); }
+      loadInbox(m);
+    }
+  }
   function openFromInbox(i: { url: string; entry_id: string | null; id: number }) {
     const m = machines.find((x) => x.url === i.url);
     const e = m && tree[m.url]?.entries.find((x) => x.id === i.entry_id);
@@ -2211,7 +2217,7 @@
         </div>
       </aside>
     {:else if (phone ? phoneTab === 'inbox' && !selected : showInbox) && machines.length && !solo}
-      <InboxView items={inboxItems} onOpen={openFromInbox} onRead={readItem} onDelete={deleteItem} onReadAll={readAll} onClose={() => (showInbox = false)} />
+      <InboxView items={inboxItems} onOpen={openFromInbox} onRead={readItem} onDelete={deleteItem} onReadAll={readAll} onDeleteAll={deleteAll} onClose={() => (showInbox = false)} />
     {/if}
   </div>
 
